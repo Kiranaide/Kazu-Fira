@@ -55,7 +55,7 @@ jobs:
         run: bun --filter @itskazu/ext run build:ext && bun --filter @itskazu/ext run zip:ext
 
       - name: Upload extension artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: itskazu-ext
           path: apps/ext/dist-ext/itskazu-ext.zip

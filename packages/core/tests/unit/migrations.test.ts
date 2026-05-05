@@ -76,4 +76,90 @@ describe("validateScript", () => {
   it("throws on null input (toRecord fallback)", () => {
     expect(() => validateScript(null)).toThrow("Unsupported script");
   });
+
+  it("throws on non-object inputs", () => {
+    expect(() => validateScript(undefined)).toThrow("Unsupported script");
+    expect(() => validateScript("string" as never)).toThrow("Unsupported script");
+    expect(() => validateScript(42 as never)).toThrow("Unsupported script");
+  });
+
+  it("throws on version 1 scripts (must migrate first)", () => {
+    expect(() => validateScript({ version: 1, name: "old", id: "x", steps: [] })).toThrow(
+      "Unsupported script version",
+    );
+  });
+
+  it("handles scripts with missing optional fields gracefully", () => {
+    const result = validateScript({ version: 2, id: "no-optional", name: "Min", steps: [] });
+    expect(result.version).toBe(2);
+    expect(result.id).toBe("no-optional");
+    expect(result.origin).toBe("");
+  });
+
+  it("accepts scripts with extra unknown fields", () => {
+    const script = {
+      version: 2,
+      id: "extra-1",
+      name: "Extra Fields",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      origin: "https://example.com",
+      steps: [],
+      extraField: "should-be-ignored",
+      nested: { preserved: true },
+    };
+    const result = validateScript(script);
+    expect(result.version).toBe(2);
+    expect(result.id).toBe("extra-1");
+  });
+
+  it("accepts empty string values in optional fields", () => {
+    const script = {
+      version: 2,
+      id: "empty-1",
+      name: "",
+      createdAt: 0,
+      updatedAt: 0,
+      origin: "",
+      steps: [],
+    };
+    const result = validateScript(script);
+    expect(result.name).toBe("");
+    expect(result.origin).toBe("");
+  });
+
+  it("handles deeply nested step structures without throwing", () => {
+    const script = {
+      version: 2,
+      id: "deep-1",
+      name: "Deep Nesting",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      origin: "https://example.com",
+      steps: [
+        {
+          type: "input",
+          selector: { kind: "css", value: ".deep > .nested > [data-attr='val']" },
+          value: "deep-value",
+          timestamp: 0,
+          metadata: {
+            controlType: "text",
+            normalizedValue: "deep-value",
+            selectorConfidence: "high",
+          },
+        },
+      ],
+    };
+    const result = validateScript(script);
+    expect(result.steps).toHaveLength(1);
+    if (result.steps[0]?.type === "input") {
+      expect(result.steps[0].value).toBe("deep-value");
+      expect(result.steps[0].selector.kind).toBe("css");
+    }
+  });
+
+  it("createEmptyScript generates ID with script- prefix", () => {
+    const result = createEmptyScript();
+    expect(result.id).toMatch(/^script-\d+$/);
+  });
 });

@@ -2,6 +2,18 @@ import type { FormScript, FormScriptStep } from "./schema";
 
 export const CURRENT_VERSION = 2 as const;
 
+/**
+ * Validates and normalizes a raw script object into a typed FormScript.
+ *
+ * @param raw - Raw script data (parsed JSON or object)
+ * @returns Validated FormScript
+ * @throws If script version is unsupported or structure is invalid
+ *
+ * @example
+ * ```ts
+ * const script = validateScript(JSON.parse(rawJson));
+ * ```
+ */
 export function validateScript(raw: unknown): FormScript {
   const script = toRecord(raw);
 
@@ -48,6 +60,18 @@ function toRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/**
+ * Creates an empty FormScript skeleton for manual script construction.
+ *
+ * @param name - Optional script name (default: "Untitled recording")
+ * @returns Empty FormScript with no steps
+ *
+ * @example
+ * ```ts
+ * const script = createEmptyScript("Login test");
+ * script.steps.push({ type: "input", selector: "#email", value: "a@b.com" });
+ * ```
+ */
 export function createEmptyScript(name?: string): FormScript {
   const now = Date.now();
   return {

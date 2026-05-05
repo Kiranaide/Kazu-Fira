@@ -1,0 +1,14 @@
+{
+  "name": "@examples/playwright",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "kazu-fira": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0"
+  }
+}

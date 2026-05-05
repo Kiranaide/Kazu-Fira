@@ -4,44 +4,101 @@ import { AssertionError, buildAssertionErrorMessage, executeAssertion } from "./
 import { selectDatePickerDay, setDatePickerInputValue, toDisplayDate } from "./datepicker-replay";
 import { focusElement, isElementVisible, waitForElement } from "./replayer-utils";
 import type {
+  AssertionResult,
   AssertStep,
   FormScript,
   FormScriptStep,
   ReplayPerformanceResult,
+  SelectorFallbacks,
   SelectorStrategy,
   StepTiming,
 } from "./schema";
 import { normalizeScriptInput as normalizeReplayScriptInput } from "./script-normalizer";
-import { resolveByFormSelectorStrategy, selectorStrategyToQuery } from "./selector";
-import type { ReplayOptions } from "./types";
+import {
+  iterateFallbackSelectors,
+  resolveByFormSelectorStrategy,
+  selectorStrategyToQuery,
+} from "./selector";
+import type { ReplayOptions, SelectorTypePriority } from "./types";
 import { setInputValue } from "./typing-simulator";
+import { resolveValue } from "./variables";
 
+/** Current state of the Replayer lifecycle. */
 export type ReplayerState = "idle" | "playing" | "paused" | "stopped" | "done";
-type ReplayerEventName = "step" | "pause" | "resume" | "done" | "breakpoint";
+
+type ReplayerEventName =
+  | "step"
+  | "step:before"
+  | "step:after"
+  | "pause"
+  | "resume"
+  | "done"
+  | "breakpoint";
+
+type StepEventPayload = { name: "step"; step: FormScriptStep; index: number };
+type StepBeforePayload = {
+  name: "step:before";
+  step: FormScriptStep;
+  index: number;
+  startTime: number;
+};
+type StepAfterPayload = {
+  name: "step:after";
+  step: FormScriptStep;
+  index: number;
+  durationMs: number;
+  success: boolean;
+};
+type PausePayload = { name: "pause"; index: number };
+type ResumePayload = { name: "resume"; index: number };
+type DonePayload = { name: "done"; status: "success" | "error" };
+type BreakpointPayload = { name: "breakpoint"; index: number; step: FormScriptStep };
+
 type ReplayerEventPayload =
-  | { name: "step"; step: FormScriptStep; index: number }
-  | { name: "pause"; index: number }
-  | { name: "resume"; index: number }
-  | { name: "done"; status: "success" | "error" }
-  | { name: "breakpoint"; index: number; step: FormScriptStep };
+  | StepEventPayload
+  | StepBeforePayload
+  | StepAfterPayload
+  | PausePayload
+  | ResumePayload
+  | DonePayload
+  | BreakpointPayload;
+
 type ReplayerListener = (payload: ReplayerEventPayload) => void;
 
 export { AssertionError, createAssertStep } from "./assertion-engine";
 
+const DEFAULT_SELECTOR_TYPES: SelectorTypePriority[] = ["testid", "aria", "label", "name", "css"];
+
+/**
+ * Replays a recorded FormScript step by step in the browser.
+ *
+ * Supports variable resolution, configurable selector priority,
+ * pause/resume, breakpoints, and granular step events.
+ *
+ * @example
+ * ```ts
+ * const replayer = new Replayer({ script });
+ * replayer.on("step:after", (p) => console.log(p));
+ * await replayer.play();
+ * ```
+ */
 export class Replayer {
   private options: ReplayOptions;
   private currentState: ReplayerState = "idle";
   private currentStepIndex = 0;
   private aborted = false;
   private breakpoints: Set<number> = new Set();
-  private pausedPromiseResolve: ((value: void) => void) | null = null;
+  private pausedPromiseResolve: ((value: undefined) => void) | null = null;
   private timings: StepTiming[] = [];
+  private assertionResults: AssertionResult[] = [];
   private _speedMultiplier: number;
   private listeners: Map<ReplayerEventName, Set<ReplayerListener>> = new Map();
+  private selectorTypes: SelectorTypePriority[];
 
   constructor(options: ReplayOptions) {
     this.options = options;
     this._speedMultiplier = options.speedMultiplier ?? 1;
+    this.selectorTypes = options.selectorTypes ?? DEFAULT_SELECTOR_TYPES;
   }
 
   get speedMultiplier(): number {
@@ -61,6 +118,7 @@ export class Replayer {
     this.currentState = "playing";
     this.aborted = false;
     this.timings = [];
+    this.assertionResults = [];
     if (params?.speed) {
       this.speedMultiplier = params.speed;
     }
@@ -118,14 +176,46 @@ export class Replayer {
         }
 
         if (step.type === "navigate") {
+          this.emit("step:before", { name: "step:before", step, index, startTime: stepStart });
           this.recordTiming(index, step, stepStart);
+          this.emit("step:after", {
+            name: "step:after",
+            step,
+            index,
+            durationMs: performance.now() - stepStart,
+            success: true,
+          });
           this.emit("step", { name: "step", step, index });
           continue;
         }
 
         if (step.type === "assert") {
+          this.emit("step:before", { name: "step:before", step, index, startTime: stepStart });
           const assertSuccess = await this.executeAssertion(step);
+          const stepEnd = performance.now();
+          const assertResult: AssertionResult = {
+            stepIndex: index,
+            assertion: step.assertion,
+            passed: assertSuccess,
+          };
+          if (step.expected !== undefined) {
+            assertResult.expected = step.expected;
+          }
+          if (step.selector) {
+            assertResult.selector = step.selector;
+          }
+          if (!assertSuccess) {
+            assertResult.error = buildAssertionErrorMessage(step, index);
+          }
+          this.assertionResults.push(assertResult);
           this.recordTiming(index, step, stepStart);
+          this.emit("step:after", {
+            name: "step:after",
+            step,
+            index,
+            durationMs: stepEnd - stepStart,
+            success: assertSuccess,
+          });
           this.emit("step", { name: "step", step, index });
           if (!assertSuccess) {
             status = "error";
@@ -144,7 +234,9 @@ export class Replayer {
         if (!selector) continue;
 
         const confidence = step.metadata?.selectorConfidence;
-        const el = await this.resolveElementWithRetry(selector, confidence);
+        const fallbacks = "fallbacks" in step ? step.fallbacks : undefined;
+        this.emit("step:before", { name: "step:before", step, index, startTime: stepStart });
+        const el = await this.resolveElementWithRetry(selector, confidence, fallbacks);
         if (!el) {
           status = "error";
           const err = new Error(buildMissingElementMessage(step));
@@ -154,7 +246,15 @@ export class Replayer {
             this.aborted = true;
             this.currentState = "stopped";
           }
+          const stepEnd = performance.now();
           this.recordTiming(index, step, stepStart);
+          this.emit("step:after", {
+            name: "step:after",
+            step,
+            index,
+            durationMs: stepEnd - stepStart,
+            success: false,
+          });
           this.emit("step", { name: "step", step, index });
           continue;
         }
@@ -164,7 +264,8 @@ export class Replayer {
         }
 
         try {
-          await executeStep(step, el);
+          const resolvedStep = this.resolveStepValues(step);
+          await executeStep(resolvedStep, el);
         } catch (error) {
           status = "error";
           this.options.hooks?.onError?.(error as Error, "replay");
@@ -175,7 +276,15 @@ export class Replayer {
           }
         }
 
+        const stepEnd = performance.now();
         this.recordTiming(index, step, stepStart);
+        this.emit("step:after", {
+          name: "step:after",
+          step,
+          index,
+          durationMs: stepEnd - stepStart,
+          success: status === "success",
+        });
         this.emit("step", { name: "step", step, index });
         this.options.onAfterAction?.(step, el);
         this.options.hooks?.onReplayStep?.(step, index);
@@ -203,7 +312,29 @@ export class Replayer {
       startTime,
       endTime,
       stepsPerSecond: this.timings.length / (totalDurationMs / 1000),
+      assertions: this.assertionResults,
     };
+  }
+
+  skipToStep(n: number): void {
+    if (n < 0) return;
+    const script = normalizeReplayScriptInput(this.options.script);
+    if (n >= script.steps.length) return;
+    this.currentStepIndex = n;
+  }
+
+  private resolveStepValues(step: FormScriptStep): FormScriptStep {
+    const ctx = this.options.context;
+    if (!ctx?.variables) return step;
+    const vars = ctx.variables;
+
+    if ("value" in step && typeof step.value === "string" && step.value.includes("{{")) {
+      return {
+        ...step,
+        value: resolveValue(step.value, vars),
+      };
+    }
+    return step;
   }
 
   private recordTiming(index: number, step: FormScriptStep, startTime: number): void {
@@ -238,7 +369,7 @@ export class Replayer {
     if (this.currentState !== "paused") return;
     this.currentState = "playing";
     this.emit("resume", { name: "resume", index: this.currentStepIndex });
-    this.pausedPromiseResolve?.();
+    this.pausedPromiseResolve?.(undefined);
   }
 
   async stepForward(): Promise<void> {
@@ -252,9 +383,11 @@ export class Replayer {
     }
 
     if (step.type !== "wait" && step.type !== "navigate" && "selector" in step) {
-      const el = await this.resolveElementWithRetry(step.selector);
+      const fallbacks = "fallbacks" in step ? step.fallbacks : undefined;
+      const el = await this.resolveElementWithRetry(step.selector, undefined, fallbacks);
       if (el) {
-        await executeStep(step, el);
+        const resolvedStep = this.resolveStepValues(step);
+        await executeStep(resolvedStep, el);
         if (this.options.highlight) {
           this.options.highlightElement?.(el);
         }
@@ -266,7 +399,7 @@ export class Replayer {
   stop(): void {
     this.currentState = "stopped";
     this.aborted = true;
-    this.pausedPromiseResolve?.();
+    this.pausedPromiseResolve?.(undefined);
   }
 
   abort(): void {
@@ -320,6 +453,7 @@ export class Replayer {
   private async resolveElementWithRetry(
     selector: SelectorStrategy,
     confidence?: "high" | "medium" | "low",
+    fallbacks?: SelectorFallbacks,
   ): Promise<Element | null> {
     const timeoutMs = confidence === "low" ? 2800 : confidence === "medium" ? 1800 : 1200;
     const intervalMs = 120;
@@ -330,10 +464,32 @@ export class Replayer {
 
       const found = resolveByFormSelectorStrategy(selector);
       if (found) return found;
+
+      if (fallbacks) {
+        for (const query of iterateFallbackSelectors(fallbacks)) {
+          try {
+            const fb = document.querySelector(query);
+            if (fb instanceof Element) return fb;
+          } catch {}
+        }
+      }
+
       await sleep(intervalMs);
     }
 
-    return resolveByFormSelectorStrategy(selector);
+    const lastTry = resolveByFormSelectorStrategy(selector);
+    if (lastTry) return lastTry;
+
+    if (fallbacks) {
+      for (const query of iterateFallbackSelectors(fallbacks)) {
+        try {
+          const fb = document.querySelector(query);
+          if (fb instanceof Element) return fb;
+        } catch {}
+      }
+    }
+
+    return null;
   }
 }
 
@@ -421,23 +577,16 @@ async function selectReactSelectOption(
     throw new Error(`React-select option not found: ${label}`);
   }
 
-  // MUI/React select often wires selection to pointer/mousedown, not only click.
   option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
   option.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
   option.click();
 
   if (input) {
-    // Nudge controlled inputs in case the library depends on these events.
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
 
-    // Some MUI react-select implementations rely on internal state updates that
-    // may not happen from synthetic clicks. If the displayed input value did not
-    // change, force-set it to the recorded selection label.
     const expected = step.value;
     const afterValue = input.value ?? "";
-    // Only force-set when the library did not update the combobox at all.
-    // (Some apps set a non-label internal value; we must not override that.)
     if (expected && (afterValue === beforeValue || afterValue === "")) {
       const prototype = window.HTMLInputElement.prototype;
       const nativeValueSetter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
@@ -482,7 +631,6 @@ function findReactSelectOptionByLabel(
     return exactMatch;
   }
 
-  // MUI/portal options often contain formatting whitespace or extra text fragments.
   const containsMatch = options.find((option) => {
     const optionText = normalizeOptionLabel(option.textContent);
     return optionText.includes(normalized) || normalized.includes(optionText);
@@ -569,6 +717,17 @@ function findReactSelectListbox(input: HTMLInputElement | null): HTMLElement | n
   return visibleListbox instanceof HTMLElement ? visibleListbox : null;
 }
 
+/**
+ * Normalizes raw script input into a validated FormScript.
+ *
+ * @param raw - Raw script object or ReplayOptions.script
+ * @returns Validated FormScript
+ *
+ * @example
+ * ```ts
+ * const script = normalizeScriptInput({ version: 2, metadata: {}, steps: [...] });
+ * ```
+ */
 export function normalizeScriptInput(raw: ReplayOptions["script"]): FormScript {
   return normalizeReplayScriptInput(raw);
 }

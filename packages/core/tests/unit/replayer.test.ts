@@ -1,11 +1,7 @@
+import assert from "node:assert";
 import "../setup";
 import { describe, expect, it } from "vitest";
-import {
-  AssertionError,
-  createAssertStep,
-  normalizeScriptInput,
-  Replayer,
-} from "../../src/core/replayer";
+import { AssertionError, createAssertStep, Replayer } from "../../src/core/replayer";
 import type { FormScript } from "../../src/core/schema";
 
 function createV2Script(steps: FormScript["steps"]): FormScript {
@@ -1170,7 +1166,7 @@ describe("replayer", () => {
     await new Replayer({
       script,
       hooks: {
-        onReplayEnd(_script, status) {
+        onReplayEnd(_script, _status) {
           replayStepCount++;
         },
         onError(_err) {
@@ -1639,7 +1635,7 @@ describe("replayer", () => {
 
   it("react-select step on element without control parent", async () => {
     document.body.innerHTML = '<div id="rs-root"><input id="rs-input" role="combobox" /></div>';
-    const input = document.getElementById("rs-input") as HTMLInputElement;
+    const _input = document.getElementById("rs-input") as HTMLInputElement;
     let errorMsg = "";
     const script = createV2Script([
       {
@@ -1981,5 +1977,47 @@ describe("replayer", () => {
     });
     await replayer.play();
     expect(replayer.state).toBe("stopped");
+  });
+
+  it("many rapid non-wait steps execute without timing issues", async () => {
+    document.body.innerHTML = '<input id="fast" />';
+    const input = document.getElementById("fast") as HTMLInputElement;
+    const steps = Array.from({ length: 20 }, (_, i) => ({
+      type: "input" as const,
+      value: `v${String(i)}`,
+      selector: { kind: "id" as const, value: "fast" },
+      timestamp: i * 10,
+    }));
+    const script = createV2Script(steps);
+    await new Replayer({ script }).play();
+    expect(input.value).toBe("v19");
+  });
+
+  it("mixed step types with zero delay", async () => {
+    document.body.innerHTML = '<input id="mix" /><div id="mix-btn"></div>';
+    const input = document.getElementById("mix") as HTMLInputElement;
+    let clicked = false;
+    const btn = document.getElementById("mix-btn");
+    assert.ok(btn);
+    btn.addEventListener("click", () => {
+      clicked = true;
+    });
+    const script = createV2Script([
+      { type: "input", value: "a", selector: { kind: "id", value: "mix" }, timestamp: 0 },
+      { type: "click", selector: { kind: "id", value: "mix-btn" }, timestamp: 1 },
+      { type: "input", value: "b", selector: { kind: "id", value: "mix" }, timestamp: 2 },
+    ]);
+    await new Replayer({ script, speedMultiplier: 10 }).play();
+    expect(input.value).toBe("b");
+    expect(clicked).toBe(true);
+  });
+
+  it("all-wait script with zero ms steps", async () => {
+    const script = createV2Script(
+      Array.from({ length: 5 }, () => ({ type: "wait" as const, ms: 0 })),
+    );
+    const result = await new Replayer({ script }).play();
+    expect(result.totalMs).toBeGreaterThanOrEqual(0);
+    expect(result.stepsPerSecond).toBeGreaterThan(0);
   });
 });

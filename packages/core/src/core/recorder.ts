@@ -21,7 +21,7 @@ import {
   type FormScriptStep,
   type StepMetadata,
 } from "./schema";
-import { extractSelectors, toFormSelectorStrategy } from "./selector";
+import { buildSelectorFallbacks, extractSelectors, toFormSelectorStrategy } from "./selector";
 import type { RecordedAction, RecordedScript, RecorderOptions } from "./types";
 
 function mapRecordedTypeToStep(
@@ -98,11 +98,26 @@ function createRecordedAction(
   };
 }
 
+/** Current recording status snapshot. */
 export interface RecorderState {
   isRecording: boolean;
   stepCount: number;
 }
 
+/**
+ * Records user interactions with form elements in the browser.
+ *
+ * Captures clicks, text input, select changes, keyboard events,
+ * and navigation. Stores fallback selectors for resilient replay.
+ *
+ * @example
+ * ```ts
+ * const recorder = new Recorder();
+ * recorder.start();
+ * // user interacts with the form...
+ * const script = recorder.stop();
+ * ```
+ */
 export class Recorder {
   private steps: FormScriptStep[] = [];
   private actions: RecordedAction[] = [];
@@ -207,10 +222,10 @@ export class Recorder {
 
     window.addEventListener("popstate", (event) => this.onPopState(event as PopStateEvent));
 
-    window.addEventListener("hashchange", (event) => this.onHashChange());
+    window.addEventListener("hashchange", (_event) => this.onHashChange());
   }
 
-  private onPopState(event: PopStateEvent): void {
+  private onPopState(_event: PopStateEvent): void {
     if (!this.state.isRecording) return;
     this.captureNavigation(location.href, "popstate");
   }
@@ -268,6 +283,10 @@ export class Recorder {
       baseTimestamp,
       metadata,
     );
+
+    if (step && "fallbacks" in step) {
+      step.fallbacks = buildSelectorFallbacks(el);
+    }
 
     const coalesceTargetIndex = getCoalesceInputActionIndex(
       this.actions,

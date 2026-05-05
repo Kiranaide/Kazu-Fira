@@ -1,7 +1,8 @@
 {
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "examples/*"
   ],
   "name": "kazu-fira-monorepo",
   "version": "4.0.0",
@@ -44,19 +45,51 @@
     "release:sync-versions": "bun run ./scripts/sync-versions.mjs",
     "release:publish": "bunx changeset publish",
     "release": "bun run ./scripts/release.mjs",
-    "test:tree-shake": "bun run ./scripts/tree-shake-smoke.mjs"
+    "test:tree-shake": "bun run ./scripts/tree-shake-smoke.mjs",
+    "size": "size-limit",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs",
+    "typedoc": "typedoc --plugin typedoc-plugin-markdown --out docs/api/typedoc --entryPoints packages/core/src/index.ts --entryPoints packages/core/src/adapters/index.ts --tsconfig packages/core/tsconfig.json --hideBreadcrumbs --hidePageHeader --useCodeBlocks",
+    "dev:examples": "bun run --filter './examples/**' dev",
+    "prepare": "husky"
+  },
+  "size-limit": [
+    {
+      "path": "packages/core/dist/index.mjs",
+      "limit": "50 kB"
+    },
+    {
+      "path": "packages/core/dist/index.cjs",
+      "limit": "55 kB"
+    }
+  ],
+  "lint-staged": {
+    "*.{ts,tsx,js,jsx,mjs,cjs}": [
+      "biome check --write",
+      "biome format --write"
+    ]
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.6",
     "@changesets/cli": "^2.29.7",
     "@playwright/test": "^1.55.0",
+    "@size-limit/file": "^12.1.0",
     "@types/node": "^25.6.0",
     "@types/ws": "^8.18.1",
     "@vitest/coverage-v8": "^4.1.5",
+    "fast-check": "^4.7.0",
+    "husky": "^9.1.7",
     "jsdom": "^29.1.0",
+    "lint-staged": "^16.4.0",
+    "size-limit": "^12.1.0",
     "tsup": "^8.5.1",
+    "typedoc": "^0.28.19",
+    "typedoc-plugin-markdown": "^4.11.0",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.5"
+    "vitepress": "^1.6.4",
+    "vitest": "^4.1.5",
+    "vue": "^3.5.33"
   },
   "engines": {
     "node": ">=20",

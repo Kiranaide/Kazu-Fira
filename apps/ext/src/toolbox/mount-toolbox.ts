@@ -1,3 +1,4 @@
+import type { SelectorTypePriority } from "kazu-fira";
 import { type AssertionProperty, createAssertStep, type ReplayPerformanceResult } from "kazu-fira";
 import {
   deleteStoredSession,
@@ -37,6 +38,12 @@ type ToolboxState = {
   lastReplay: ReplayPerformanceResult | null;
   logFilter: LogLevel | "all";
   logAutoScroll: boolean;
+  replaySpeed: number;
+  enableVariables: boolean;
+  customVariables: Record<string, string>;
+  activeDataDriven: boolean;
+  csvData: Record<string, string>[] | null;
+  perStepResults: Record<number, { duration: number; success: boolean }>;
 };
 
 type ToolboxElements = {
@@ -73,10 +80,12 @@ type ToolboxElements = {
   chevProgress: HTMLElement;
   chevSteps: HTMLElement;
   chevLog: HTMLElement;
+  chevAdvConfig: HTMLElement;
   bodySessions: HTMLElement;
   bodyProgress: HTMLElement;
   bodySteps: HTMLElement;
   bodyLog: HTMLElement;
+  bodyAdvConfig: HTMLElement;
   advCol: HTMLElement;
   assertModal: HTMLElement;
   assertSelector: HTMLInputElement;
@@ -87,6 +96,22 @@ type ToolboxElements = {
   assertCancel: HTMLButtonElement;
   assertApply: HTMLButtonElement;
   systemLogEntries: HTMLElement;
+  selectorChips: NodeListOf<HTMLButtonElement>;
+  speedSlider: HTMLInputElement;
+  speedVal: HTMLElement;
+  varToggle: HTMLButtonElement;
+  csvInput: HTMLTextAreaElement;
+  csvSummary: HTMLElement;
+  csvRun: HTMLButtonElement;
+  csvUpload: HTMLButtonElement;
+  csvFile: HTMLInputElement;
+  ddResult: HTMLElement;
+  assertResultsSection: HTMLElement;
+  assertList: HTMLElement;
+  toastContainer: HTMLElement;
+  varEditor: HTMLElement;
+  varRows: HTMLElement;
+  varAddBtn: HTMLButtonElement;
 };
 
 const cleanupMap = new WeakMap<
@@ -168,10 +193,12 @@ export function mountToolbox(storage: Storage = localStorage): void {
     chevProgress: requireElement(shadow, "#chev-p-progress"),
     chevSteps: requireElement(shadow, "#chev-p-steps"),
     chevLog: requireElement(shadow, "#chev-p-log"),
+    chevAdvConfig: requireElement(shadow, "#chev-p-adv-config"),
     bodySessions: requireElement(shadow, "#body-p-sessions"),
     bodyProgress: requireElement(shadow, "#body-p-progress"),
     bodySteps: requireElement(shadow, "#body-p-steps"),
     bodyLog: requireElement(shadow, "#body-p-log"),
+    bodyAdvConfig: requireElement(shadow, "#body-p-adv-config"),
     advCol: requireElement(shadow, "#adv-col"),
     assertModal: requireElement(shadow, "#toolbox-assert-modal"),
     assertSelector: requireElement(shadow, "#toolbox-assert-selector"),
@@ -182,6 +209,22 @@ export function mountToolbox(storage: Storage = localStorage): void {
     assertCancel: requireElement(shadow, "#toolbox-assert-cancel"),
     assertApply: requireElement(shadow, "#toolbox-assert-apply"),
     systemLogEntries: requireElement(shadow, "#toolbox-log-entries"),
+    selectorChips: shadow.querySelectorAll<HTMLButtonElement>("#toolbox-selector-chips .chip"),
+    speedSlider: requireElement(shadow, "#toolbox-speed-slider"),
+    speedVal: requireElement(shadow, "#toolbox-speed-val"),
+    varToggle: requireElement(shadow, "#toolbox-var-toggle"),
+    csvInput: requireElement(shadow, "#toolbox-csv-input"),
+    csvSummary: requireElement(shadow, "#toolbox-csv-summary"),
+    csvRun: requireElement(shadow, "#toolbox-csv-run"),
+    csvUpload: requireElement(shadow, "#toolbox-csv-upload"),
+    csvFile: requireElement(shadow, "#toolbox-csv-file"),
+    ddResult: requireElement(shadow, "#toolbox-dd-result"),
+    assertResultsSection: requireElement(shadow, "#toolbox-assert-results-section"),
+    assertList: requireElement(shadow, "#toolbox-assert-list"),
+    toastContainer: requireElement(shadow, "#toolbox-toast-container"),
+    varEditor: requireElement(shadow, "#toolbox-var-editor"),
+    varRows: requireElement(shadow, "#toolbox-var-rows"),
+    varAddBtn: requireElement(shadow, "#toolbox-var-add"),
   };
 
   const core = createToolboxCoreFacade();
@@ -200,6 +243,12 @@ export function mountToolbox(storage: Storage = localStorage): void {
     lastReplay: null,
     logFilter: "all",
     logAutoScroll: true,
+    replaySpeed: 1,
+    enableVariables: false,
+    customVariables: {},
+    activeDataDriven: false,
+    csvData: null as Record<string, string>[] | null,
+    perStepResults: {},
   };
   let observer: MutationObserver | null = null;
   let scanTimer = 0;
@@ -220,20 +269,19 @@ export function mountToolbox(storage: Storage = localStorage): void {
       state.currentSessionId &&
         getSessions().some((session) => session.id === state.currentSessionId),
     );
-    elements.record.disabled = core.isRecording() || Boolean(state.runningSessionId);
-    elements.stop.disabled = !core.isRecording() && !state.runningSessionId;
-    elements.run.disabled = core.isRecording();
+    const anyRunning = Boolean(state.runningSessionId) || state.activeDataDriven;
+    elements.record.disabled = core.isRecording() || anyRunning;
+    elements.stop.disabled = !core.isRecording() && !anyRunning;
+    elements.run.disabled = core.isRecording() || state.activeDataDriven;
     elements.pause.disabled = !state.runningSessionId;
     const pauseSpan = elements.pause.querySelector("span");
     if (pauseSpan) pauseSpan.textContent = state.replayPaused ? "Resume" : "Pause";
     elements.step.disabled = !state.runningSessionId || !state.replayPaused;
-    elements.exportBtn.disabled =
-      core.isRecording() || Boolean(state.runningSessionId) || !hasSelectedSession;
-    elements.assertBtn.disabled =
-      core.isRecording() || Boolean(state.runningSessionId) || !hasSelectedSession;
+    elements.exportBtn.disabled = core.isRecording() || anyRunning || !hasSelectedSession;
+    elements.assertBtn.disabled = core.isRecording() || anyRunning || !hasSelectedSession;
     elements.scan.disabled = core.isRecording();
     elements.save.disabled = !hasSelectedSession;
-    elements.newSession.disabled = core.isRecording() || Boolean(state.runningSessionId);
+    elements.newSession.disabled = core.isRecording() || anyRunning;
   };
 
   const refreshScan = (): void => {
@@ -297,19 +345,52 @@ export function mountToolbox(storage: Storage = localStorage): void {
     elements.progressLabel.textContent = `${state.currentStepIndex >= 0 ? state.currentStepIndex + 1 : 0} / ${activeSession.steps.length}`;
     elements.progressCounter.textContent = `${state.currentStepIndex >= 0 ? state.currentStepIndex + 1 : 0}/${activeSession.steps.length}`;
 
+    const isPaused = state.runningSessionId === activeSession.id && state.replayPaused;
+
     activeSession.steps.forEach((step, index) => {
       const row = document.createElement("div");
-      row.className = "step";
+      let rowClass = "step";
 
       let numClass = "";
       let textClass = "";
+
+      const stepResult = state.perStepResults[index];
+
       if (state.runningSessionId === activeSession.id && index < state.currentStepIndex) {
-        numClass = "done";
+        numClass = stepResult && !stepResult.success ? "err" : "done";
         textClass = "done";
       } else if (state.runningSessionId === activeSession.id && index === state.currentStepIndex) {
         numClass = "active";
         textClass = "active";
       }
+
+      if (stepResult && !stepResult.success) {
+        rowClass += " has-err";
+      }
+
+      if (isPaused) {
+        rowClass += " skipable";
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        row.setAttribute("aria-label", `Skip to step ${index + 1}`);
+        row.addEventListener("click", () => {
+          core.skipToStep(index);
+          state.currentStepIndex = index;
+          renderDetail();
+        });
+        row.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            core.skipToStep(index);
+            state.currentStepIndex = index;
+            renderDetail();
+          }
+        });
+      }
+
+      const timing = stepResult
+        ? `<span class="step-timing ${stepResult.success ? "" : "err"}">${Math.round(stepResult.duration)}ms</span>`
+        : "";
 
       const detail =
         step.type === "wait"
@@ -327,7 +408,8 @@ export function mountToolbox(storage: Storage = localStorage): void {
           : "";
       const typeBadge = typeClass ? `<span class="step-type ${typeClass}">${step.type}</span>` : "";
 
-      row.innerHTML = `<span class="step-num ${numClass}">${index + 1}</span>${typeBadge}<span class="step-text ${textClass}">${escapeHtml(detail)}</span>`;
+      row.className = rowClass;
+      row.innerHTML = `<span class="step-num ${numClass}">${index + 1}</span>${typeBadge}<span class="step-text ${textClass}">${escapeHtml(detail)}</span>${timing}`;
       elements.stepList.appendChild(row);
     });
 
@@ -486,6 +568,7 @@ export function mountToolbox(storage: Storage = localStorage): void {
     state.lastReplay = null;
     state.currentSessionId = session.id;
     state.currentStepIndex = -1;
+    state.perStepResults = {};
     setStatus("running");
     updateButtons();
     renderDetail();
@@ -493,6 +576,13 @@ export function mountToolbox(storage: Storage = localStorage): void {
     await core.replaySession(session, {
       onStepStart: (index) => {
         state.currentStepIndex = index;
+        renderDetail();
+      },
+      onStepResult: (result) => {
+        state.perStepResults[result.index] = {
+          duration: result.duration,
+          success: result.success,
+        };
         renderDetail();
       },
       onError: (message) => {
@@ -522,6 +612,24 @@ export function mountToolbox(storage: Storage = localStorage): void {
           "Replay",
           `total ${Math.round(result.totalMs)}ms, slow steps ${result.slowSteps.length}`,
         );
+        if (result.assertions && result.assertions.length > 0) {
+          elements.assertResultsSection.style.display = "block";
+          elements.assertList.innerHTML = result.assertions
+            .map((a) => {
+              let detail = `${a.assertion}`;
+              if (a.expected !== undefined) detail += ` = ${a.expected}`;
+              detail += ` → ${a.passed ? "PASS" : "FAIL"}`;
+              if (a.actual !== undefined) detail += ` (actual: ${a.actual})`;
+              const errHtml = a.error
+                ? `<span style="color:var(--danger);display:block;font-size:9px">${escapeHtml(a.error)}</span>`
+                : "";
+              return `<div class="assert-item"><span class="assert-dot ${a.passed ? "pass" : "fail"}"></span><span>${detail}${errHtml}</span></div>`;
+            })
+            .join("");
+          const passed = result.assertions.filter((a) => a.passed).length;
+          const total = result.assertions.length;
+          logManager.info("Assert", `${passed}/${total} assertions passed`);
+        }
       },
     });
   };
@@ -555,6 +663,9 @@ export function mountToolbox(storage: Storage = localStorage): void {
     state.runningSessionId = "";
     state.replayPaused = false;
     state.currentStepIndex = -1;
+    state.activeDataDriven = false;
+    elements.csvRun.disabled = false;
+    elements.csvRun.textContent = "▶ Data Run";
     core.stopReplay();
     setStatus("idle");
     renderSessionsGrid();
@@ -575,6 +686,7 @@ export function mountToolbox(storage: Storage = localStorage): void {
     "p-progress": { body: elements.bodyProgress, chevron: elements.chevProgress },
     "p-steps": { body: elements.bodySteps, chevron: elements.chevSteps },
     "p-log": { body: elements.bodyLog, chevron: elements.chevLog },
+    "p-adv-config": { body: elements.bodyAdvConfig, chevron: elements.chevAdvConfig },
   };
 
   shadow.querySelectorAll<HTMLElement>(".panel-head").forEach((head) => {
@@ -643,6 +755,107 @@ export function mountToolbox(storage: Storage = localStorage): void {
     if (state.currentSessionId) {
       void runSelectedSession(state.currentSessionId);
     }
+  });
+
+  // Selector type priority chips
+  const activeSelectors: string[] = ["css"];
+  elements.selectorChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const sel = chip.dataset["selector"];
+      if (!sel) return;
+      const idx = activeSelectors.indexOf(sel);
+      if (idx >= 0) {
+        if (activeSelectors.length <= 1) return;
+        activeSelectors.splice(idx, 1);
+        chip.classList.remove("active");
+      } else {
+        activeSelectors.push(sel);
+        chip.classList.add("active");
+      }
+      core.setSelectorTypes(activeSelectors as SelectorTypePriority[]);
+    });
+  });
+
+  // Speed slider
+  elements.speedSlider.addEventListener("input", () => {
+    const speed = parseFloat(elements.speedSlider.value);
+    state.replaySpeed = speed;
+    core.setReplaySpeed(speed);
+    elements.speedVal.textContent = `${speed}x`;
+  });
+
+  // CSV input — parse on input
+  const parseCsvInput = (): void => {
+    const text = elements.csvInput.value.trim();
+    if (!text) {
+      state.csvData = null;
+      elements.csvSummary.textContent = "";
+      elements.csvRun.disabled = true;
+      return;
+    }
+    try {
+      const parsed = core.parseCsv(text);
+      state.csvData = parsed;
+      elements.csvSummary.textContent = `${parsed.length} rows parsed`;
+      elements.csvRun.disabled = parsed.length === 0;
+    } catch {
+      state.csvData = null;
+      elements.csvSummary.textContent = "Parse error";
+      elements.csvRun.disabled = true;
+    }
+  };
+  elements.csvInput.addEventListener("input", parseCsvInput);
+
+  // CSV file upload
+  elements.csvUpload.addEventListener("click", () => elements.csvFile.click());
+  elements.csvFile.addEventListener("change", () => {
+    const file = elements.csvFile.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = reader.result as string;
+      elements.csvInput.value = text;
+      parseCsvInput();
+      showToast(`Loaded ${file.name}`, "success");
+    };
+    reader.readAsText(file);
+    elements.csvFile.value = "";
+  });
+
+  // Data-driven run
+  elements.csvRun.addEventListener("click", async () => {
+    const session = getSessions().find((s) => s.id === state.currentSessionId);
+    if (!session || !state.csvData || state.csvData.length === 0) return;
+    state.activeDataDriven = true;
+    state.lastReplay = null;
+    elements.csvRun.disabled = true;
+    elements.csvRun.textContent = "Running…";
+    elements.ddResult.innerHTML = "";
+    elements.assertResultsSection.style.display = "none";
+    updateButtons();
+    await core.dataDrivenReplaySession(session, state.csvData, {
+      onRunStart: (total) => {
+        logManager.info("DataDriven", `starting ${total} runs`);
+      },
+      onRunComplete: (result, _row, index) => {
+        const dot = document.createElement("span");
+        dot.className = `dd-stat ${result.success ? "pass" : "fail"}`;
+        dot.textContent = `#${index + 1} ${result.success ? "PASS" : "FAIL"} ${Math.round(result.duration)}ms`;
+        elements.ddResult.appendChild(dot);
+      },
+      onFinish: (summary) => {
+        state.activeDataDriven = false;
+        elements.csvRun.disabled = false;
+        elements.csvRun.textContent = "▶ Data Run";
+        logManager.info(
+          "DataDriven",
+          `${summary.passed}/${summary.totalRuns} passed, ${summary.failed} failed`,
+        );
+        updateButtons();
+      },
+      onStepStart: () => {},
+      onError: (msg) => logManager.error("DataDriven", msg),
+    });
   });
 
   elements.exportBtn.addEventListener("click", async () => {
@@ -771,6 +984,138 @@ export function mountToolbox(storage: Storage = localStorage): void {
     const el = elements.systemLogEntries;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
     state.logAutoScroll = atBottom;
+  });
+
+  // Toast system
+  const showToast = (message: string, level: "success" | "error" | "info"): void => {
+    const toast = document.createElement("div");
+    toast.className = `toast ${level}`;
+    toast.textContent = message;
+    elements.toastContainer.appendChild(toast);
+    setTimeout(() => {
+      toast.classList.add("out");
+      setTimeout(() => toast.remove(), 200);
+    }, 3000);
+  };
+
+  // Wire toast into log manager
+  const origInfo = logManager.info.bind(logManager);
+  const origSuccess = logManager.success.bind(logManager);
+  const origError = logManager.error.bind(logManager);
+  logManager.info = (source, msg) => {
+    origInfo(source, msg);
+    showToast(msg, "info");
+  };
+  logManager.success = (source, msg) => {
+    origSuccess(source, msg);
+    showToast(msg, "success");
+  };
+  logManager.error = (source, msg) => {
+    origError(source, msg);
+    showToast(msg, "error");
+  };
+
+  // Variable editor
+  state.customVariables = {};
+  const renderVarEditor = (): void => {
+    elements.varRows.innerHTML = Object.entries(state.customVariables)
+      .map(
+        ([key, val], i) =>
+          `<div class="var-row">
+          <input class="var-key-input" data-idx="${i}" placeholder="key" value="${escapeHtml(key)}" />
+          <input class="var-val-input" data-idx="${i}" placeholder="value" value="${escapeHtml(val)}" />
+          <button class="var-del-btn" data-idx="${i}">✕</button>
+        </div>`,
+      )
+      .join("");
+    elements.varRows.querySelectorAll<HTMLInputElement>(".var-key-input").forEach((input) => {
+      input.addEventListener("input", (e) => {
+        const idx = Number((e.currentTarget as HTMLElement).dataset["idx"]);
+        const keys = Object.keys(state.customVariables);
+        const vals = Object.values(state.customVariables);
+        const newKey = (e.currentTarget as HTMLInputElement).value;
+        const oldKey = keys[idx];
+        if (oldKey !== undefined) {
+          delete state.customVariables[oldKey];
+          state.customVariables[newKey] = vals[idx] ?? "";
+        }
+      });
+    });
+    elements.varRows.querySelectorAll<HTMLInputElement>(".var-val-input").forEach((input) => {
+      input.addEventListener("input", (e) => {
+        const idx = Number((e.currentTarget as HTMLElement).dataset["idx"]);
+        const keys = Object.keys(state.customVariables);
+        const key = keys[idx];
+        if (key !== undefined) {
+          state.customVariables[key] = (e.currentTarget as HTMLInputElement).value;
+        }
+      });
+    });
+    elements.varRows.querySelectorAll<HTMLButtonElement>(".var-del-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const idx = Number((e.currentTarget as HTMLElement).dataset["idx"]);
+        const keys = Object.keys(state.customVariables);
+        const key = keys[idx];
+        if (key !== undefined) delete state.customVariables[key];
+        renderVarEditor();
+      });
+    });
+  };
+  elements.varAddBtn.addEventListener("click", () => {
+    const key = `var_${Object.keys(state.customVariables).length + 1}`;
+    state.customVariables[key] = "";
+    renderVarEditor();
+  });
+  elements.varToggle.addEventListener("click", () => {
+    state.enableVariables = !state.enableVariables;
+    elements.varToggle.classList.toggle("active", state.enableVariables);
+    elements.varToggle.setAttribute("aria-checked", String(state.enableVariables));
+    elements.varEditor.style.display = state.enableVariables ? "block" : "none";
+    core.setVariableResolution(state.enableVariables);
+  });
+
+  // Keyboard shortcuts
+  shadow.addEventListener("keydown", (e: Event) => {
+    const ke = e as KeyboardEvent;
+    if (
+      ke.target instanceof HTMLInputElement ||
+      ke.target instanceof HTMLTextAreaElement ||
+      ke.target instanceof HTMLSelectElement
+    )
+      return;
+    switch (ke.key.toLowerCase()) {
+      case "r":
+        if (!core.isRecording() && !state.runningSessionId && !state.activeDataDriven) {
+          ke.preventDefault();
+          startRecording();
+        }
+        break;
+      case "s":
+        if (core.isRecording() || state.runningSessionId || state.activeDataDriven) {
+          ke.preventDefault();
+          stopCurrentAction();
+        }
+        break;
+      case " ":
+        if (state.runningSessionId && !state.activeDataDriven) {
+          ke.preventDefault();
+          if (state.replayPaused) {
+            core.resumeReplay();
+            state.replayPaused = false;
+          } else {
+            core.pauseReplay();
+            state.replayPaused = true;
+          }
+          updateButtons();
+          renderDetail();
+        }
+        break;
+      case "escape":
+        if (elements.assertModal.classList.contains("open")) {
+          closeAssertModal();
+        }
+        break;
+    }
   });
 
   renderSessionsGrid();

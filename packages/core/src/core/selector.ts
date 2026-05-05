@@ -1,9 +1,55 @@
 import { cssEscape } from "../utils/dom";
-import type { SelectorStrategy as FormSelectorStrategy } from "./schema";
+import type { SelectorStrategy as FormSelectorStrategy, SelectorFallbacks } from "./schema";
 import type { ElementSelector, SelectorStrategy } from "./types";
 
 export const STRATEGY_PRIORITY = ["id", "name", "data-testid", "aria-label", "css"] as const;
 
+/**
+ * Yields CSS query strings from fallback selectors in priority order.
+ *
+ * @param fallbacks - Fallback selector data
+ * @yields CSS query string for each available fallback
+ *
+ * @example
+ * ```ts
+ * for (const q of iterateFallbackSelectors(fallbacks)) {
+ *   const el = document.querySelector(q);
+ *   if (el) break;
+ * }
+ * ```
+ */
+export function* iterateFallbackSelectors(
+  fallbacks: SelectorFallbacks,
+): Generator<string, void, unknown> {
+  if (fallbacks.testId) {
+    yield `[data-testid="${fallbacks.testId}"]`;
+  }
+  if (fallbacks.ariaRole && fallbacks.ariaLabel) {
+    yield `[role="${fallbacks.ariaRole}"][aria-label="${fallbacks.ariaLabel}"]`;
+  }
+  if (fallbacks.labelText && fallbacks.inputName) {
+    yield `[name="${fallbacks.inputName}"]`;
+  }
+  if (fallbacks.inputName) {
+    yield `[name="${fallbacks.inputName}"]`;
+  }
+  if (fallbacks.cssSelector) {
+    yield fallbacks.cssSelector;
+  }
+}
+
+/**
+ * Extracts all selector strategies from a DOM element, ranked by confidence.
+ *
+ * @param el - Target DOM element
+ * @returns Ranked selector strategies with metadata
+ *
+ * @example
+ * ```ts
+ * const sel = extractSelectors(document.getElementById("email")!);
+ * console.log(sel.strategies[0]?.value); // "#email"
+ * ```
+ */
 export function extractSelectors(el: Element): ElementSelector {
   const strategies: SelectorStrategy[] = [];
 
@@ -97,12 +143,13 @@ export function extractSelectors(el: Element): ElementSelector {
   });
 
   const label = getAssociatedLabel(el);
+  const inputEl = el as HTMLInputElement;
 
   const ranked = strategies.sort((a, b) => b.confidence - a.confidence);
   const top = ranked[0];
   const result: ElementSelector = {
     strategies: ranked,
-    fieldType: (el as HTMLInputElement).type ?? el.tagName.toLowerCase(),
+    fieldType: inputEl.type ?? el.tagName.toLowerCase(),
     source: top?.source ?? "css",
     confidence: toConfidenceLabel(top?.confidence ?? 0),
   };
@@ -111,7 +158,71 @@ export function extractSelectors(el: Element): ElementSelector {
     result.label = label;
   }
 
+  const nameAttr = inputEl.name;
+  if (nameAttr) {
+    result.inputName = nameAttr;
+  }
+  result.inputType = inputEl.type;
+  const role = el.getAttribute("role");
+  if (role) {
+    result.ariaRole = role;
+  }
+
   return result;
+}
+
+/**
+ * Builds fallback selector data from a DOM element for resilient replay.
+ *
+ * @param el - Target DOM element
+ * @returns Fallback selectors object
+ *
+ * @example
+ * ```ts
+ * const fb = buildSelectorFallbacks(el);
+ * // { testId: "email-input", inputName: "email", cssSelector: "input#email" }
+ * ```
+ */
+export function buildSelectorFallbacks(el: Element): SelectorFallbacks {
+  const fallbacks: SelectorFallbacks = {};
+  const inputEl = el as HTMLInputElement;
+
+  for (const attr of ["data-testid", "data-cy", "data-qa", "data-id"]) {
+    const val = el.getAttribute(attr);
+    if (val) {
+      fallbacks.testId = val;
+      break;
+    }
+  }
+
+  const role = el.getAttribute("role");
+  if (role) {
+    fallbacks.ariaRole = role;
+  }
+
+  const ariaLabel = el.getAttribute("aria-label");
+  if (ariaLabel) {
+    fallbacks.ariaLabel = ariaLabel;
+  }
+
+  const label = getAssociatedLabel(el);
+  if (label) {
+    fallbacks.labelText = label;
+  }
+
+  const name = inputEl.name;
+  if (name) {
+    fallbacks.inputName = name;
+  }
+
+  const inputType = inputEl.type;
+  if (inputType) {
+    fallbacks.inputType = inputType;
+  }
+
+  fallbacks.cssSelector = buildShortCSSSelector(el);
+
+  return fallbacks;
 }
 
 function toConfidenceLabel(confidence: number): "high" | "medium" | "low" {
@@ -133,6 +244,18 @@ export function resolveElement(
   return resolveThroughShadowDOM(selector);
 }
 
+/**
+ * Converts an internal ElementSelector to a serializable FormSelectorStrategy.
+ *
+ * @param selector - Internal selector with strategies array
+ * @returns Serializable form selector strategy
+ *
+ * @example
+ * ```ts
+ * const sel = toFormSelectorStrategy(elementSelector);
+ * // { kind: "id", value: "email" }
+ * ```
+ */
 export function toFormSelectorStrategy(selector: ElementSelector): FormSelectorStrategy {
   const strategy = selector.strategies[0];
   if (!strategy) {
@@ -216,6 +339,18 @@ function getReactSelectStableSuffix(id: string): string | null {
   return `-${match[1]}`;
 }
 
+/**
+ * Resolves an element using a FormSelectorStrategy, with shadow DOM fallback.
+ *
+ * @param selector - Selector strategy to resolve
+ * @param root - Root node to search (default: document)
+ * @returns Found element or null
+ *
+ * @example
+ * ```ts
+ * const el = resolveByFormSelectorStrategy({ kind: "id", value: "email" });
+ * ```
+ */
 export function resolveByFormSelectorStrategy(
   selector: FormSelectorStrategy,
   root: Document | ShadowRoot = document,

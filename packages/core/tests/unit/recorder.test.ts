@@ -1,3 +1,4 @@
+import assert from "node:assert";
 import "../setup";
 import { describe, expect, it } from "vitest";
 import { Recorder } from "../../src/core/recorder";
@@ -448,6 +449,48 @@ describe("recorder", () => {
       expect(dateStep.metadata?.commitReason).toBe("change");
       expect(dateStep.value).toBe("03/09/1966");
     }
+  });
+
+  it("stop before start returns empty", () => {
+    const recorder = new Recorder({ root: document.body });
+    const script = recorder.stop();
+    expect(script.steps).toEqual([]);
+    expect(script.actions).toEqual([]);
+  });
+
+  it("start and stop without events returns empty", () => {
+    const recorder = new Recorder({ root: document.body });
+    recorder.start();
+    const script = recorder.stop();
+    expect(script.steps).toEqual([]);
+    expect(script.actions).toEqual([]);
+    expect(script.id).toBeTruthy();
+    expect(script.name).toContain("Recording");
+  });
+
+  it("double start does not crash", () => {
+    document.body.innerHTML = '<input name="x" />';
+    const input = document.querySelector<HTMLInputElement>('[name="x"]');
+    assert.ok(input);
+    const recorder = new Recorder({ root: document.body });
+    recorder.start();
+    recorder.start();
+    input.value = "test";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const script = recorder.stop();
+    expect(script.steps?.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("start with null root defaults to document.body", () => {
+    document.body.innerHTML = '<input name="x" />';
+    const input = document.querySelector<HTMLInputElement>('[name="x"]');
+    assert.ok(input);
+    const recorder = new Recorder();
+    recorder.start();
+    input.value = "works";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const script = recorder.stop();
+    expect(script.steps?.length).toBe(1);
   });
 
   it("infers datepicker value from open picker when input stays empty", () => {

@@ -1,6 +1,15 @@
 import type { AssertionProperty, AssertStep, SelectorStrategy } from "./schema";
 import { escapeRegex, selectorStrategyToQuery } from "./selector";
 
+/**
+ * Error thrown when an assertion step fails during replay.
+ *
+ * @example
+ * ```ts
+ * try { await replayer.play(); }
+ * catch (e) { if (e instanceof AssertionError) { console.error(e.message); } }
+ * ```
+ */
 export class AssertionError extends Error {
   constructor(message: string) {
     super(message);
@@ -8,6 +17,20 @@ export class AssertionError extends Error {
   }
 }
 
+/**
+ * Creates an assertion step for verifying element state during replay.
+ *
+ * @param selector - Selector strategy for the target element
+ * @param property - Property to assert (value, text, visible, checked)
+ * @param expected - Expected value for the property
+ * @returns Configured AssertStep
+ *
+ * @example
+ * ```ts
+ * const step = createAssertStep("#email", { property: "value", expected: "test@example.com" });
+ * script.steps.push(step);
+ * ```
+ */
 export function createAssertStep(
   selector: SelectorStrategy,
   property: AssertionProperty,

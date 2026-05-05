@@ -1,4 +1,4 @@
-import type { FormScriptStep } from "kazu-fira";
+import type { FormScriptStep, SelectorTypePriority } from "kazu-fira";
 
 export type SessionStepType = FormScriptStep["type"];
 
@@ -28,6 +28,7 @@ export interface StoredSessionV2 {
   updatedAt: number;
   lastRunAt?: number;
   steps: SessionStep[];
+  selectorTypes?: SelectorTypePriority[] | undefined;
   viewState?:
     | {
         scrollX: number;

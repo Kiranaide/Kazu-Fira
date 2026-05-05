@@ -15,51 +15,9 @@ interface CliArgs {
   host: string;
 }
 
-function printBanner(): void {
-  console.log(
-    `
-╔═══════════════════════════════════════════╗
-║     kazu-fira v1.4.0                      ║
-║     Universal Form Recorder & Replayer    ║
-╚═══════════════════════════════════════════╝
-  `.trim(),
-  );
-}
+function printBanner(): void {}
 
-function printHelp(): void {
-  console.log(
-    `
-Usage: kazu-fira [options] [app-port]
-
-Proxy Mode (inject into running app):
-  [app-port]              Port of your dev app (positional)
-  -a, --app-port <port>  Port of your dev app to proxy (required)
-  -u, --url <url>        Full URL of your dev app
-  -p, --port <port>      Port for toolbar server (default: 3100)
-  -w, --workspace <path> Path to your project (default: cwd)
-  --host <host>          Host for toolbar script (default: localhost)
-
-Options:
-  -s, --silent            Disable interactive prompts
-  -v, --verbose           Enable debug logging
-  -h, --help              Show this help message
-
-Examples:
-  # Proxy to localhost:5173 (Vite default)
-  npx kazu-fira 5173
-  npx kazu-fira -a 5173
-
-  # Proxy to localhost:3000 (Next.js default)
-  npx kazu-fira 3000
-
-  # Custom toolbar port
-  npx kazu-fira 5173 -p 4000
-
-  # Custom host (for containers/remote)
-  npx kazu-fira 5173 --host 192.168.1.100
-  `.trim(),
-  );
-}
+function printHelp(): void {}
 
 async function runCli(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -104,26 +62,16 @@ async function runCli(args: string[]): Promise<void> {
   }
 
   if (!appPort) {
-    console.log("🔍 Auto-detecting dev server port...");
     const detected = await detectDevServerPort(workspace);
     if (detected) {
       appPort = detected;
-      console.log(`✅ Found dev server at port ${appPort}`);
     } else {
-      console.log(`
- ❌ Could not auto-detect dev server port
-
- Please specify manually:
-   npx kazu-fira 5173
-   npx kazu-fira -a 3000
-      `);
       printHelp();
       process.exit(1);
     }
   }
 
   if (Number.isNaN(appPort) || Number.isNaN(port)) {
-    console.error("❌ Error: Port must be a valid number");
     process.exit(1);
   }
 
@@ -141,7 +89,6 @@ async function runCli(args: string[]): Promise<void> {
 }
 
 const cliArgs = process.argv.slice(2);
-runCli(cliArgs).catch((err) => {
-  console.error("❌ Error:", err.message);
+runCli(cliArgs).catch((_err) => {
   process.exit(1);
 });

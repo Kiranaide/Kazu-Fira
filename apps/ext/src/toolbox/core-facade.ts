@@ -1,4 +1,14 @@
-import { type FormScript, Recorder, Replayer, type ReplayPerformanceResult } from "kazu-fira";
+import type { ScriptContext, SelectorTypePriority } from "kazu-fira";
+import {
+  csvParse,
+  DataDrivenReplayer,
+  type DataDrivenReplayOptions,
+  type FormScript,
+  Recorder,
+  Replayer,
+  type ReplayPerformanceResult,
+  resolveValue,
+} from "kazu-fira";
 import { exportToPlaywright } from "kazu-fira/adapters";
 import { watchOpenShadowRoots } from "../adapters/shadow-dom.js";
 import {
@@ -7,12 +17,27 @@ import {
 } from "../cli/recording-store.js";
 import type { StoredSessionV2 } from "../session-types.js";
 
+type PerStepResult = { index: number; duration: number; success: boolean };
+
 type ReplayCallbacks = {
   onStepStart?: (index: number) => void;
+  onStepResult?: (result: PerStepResult) => void;
   onError?: (message: string) => void;
   onPause?: () => void;
   onResume?: () => void;
   onComplete?: (result: ReplayPerformanceResult) => void;
+};
+
+type DataDrivenCallbacks = {
+  onRunStart?: (totalRows: number) => void;
+  onRunComplete?: (
+    result: { success: boolean; duration: number; error?: Error },
+    row: Record<string, string>,
+    index: number,
+  ) => void;
+  onFinish?: (summary: { totalRuns: number; passed: number; failed: number }) => void;
+  onStepStart?: (index: number) => void;
+  onError?: (message: string) => void;
 };
 
 const TOOLBOX_ROOT_ID = "__toolbox-root";
@@ -24,6 +49,10 @@ function createIgnoreSelector(): string[] {
 export function createToolboxCoreFacade() {
   let recorder: Recorder | null = null;
   let activeReplayer: Replayer | null = null;
+  let activeDataDriven: DataDrivenReplayer | null = null;
+  let enableVariables = false;
+  let replaySpeed = 1;
+  let selectorTypes: SelectorTypePriority[] | undefined;
 
   return {
     startRecording() {
@@ -77,9 +106,13 @@ export function createToolboxCoreFacade() {
     async replaySession(session: StoredSessionV2, callbacks: ReplayCallbacks = {}) {
       const script = storedSessionToFormScript(session);
       const expectedOrigin = session.browser?.url ? parseOrigin(session.browser.url) : null;
+      const context: ScriptContext | undefined = enableVariables ? { variables: {} } : undefined;
       const replayer = new Replayer({
         script,
+        speedMultiplier: replaySpeed,
         ...(expectedOrigin ? { expectedOrigin } : {}),
+        ...(selectorTypes ? { selectorTypes } : {}),
+        ...(context ? { context } : {}),
         onBeforeAction: async (step) => {
           const index = script.steps.indexOf(step);
           callbacks.onStepStart?.(index);
@@ -93,6 +126,14 @@ export function createToolboxCoreFacade() {
       activeReplayer = replayer;
       replayer.on("pause", () => callbacks.onPause?.());
       replayer.on("resume", () => callbacks.onResume?.());
+      replayer.on("step:after", (payload) => {
+        if (payload.name !== "step:after") return;
+        callbacks.onStepResult?.({
+          index: payload.index,
+          duration: payload.durationMs,
+          success: payload.success,
+        });
+      });
 
       try {
         const result = await replayer.play();
@@ -100,6 +141,83 @@ export function createToolboxCoreFacade() {
       } finally {
         activeReplayer = null;
       }
+    },
+
+    async dataDrivenReplaySession(
+      session: StoredSessionV2,
+      data: Record<string, string>[],
+      callbacks: DataDrivenCallbacks = {},
+    ) {
+      const script = storedSessionToFormScript(session);
+      callbacks.onRunStart?.(data.length);
+
+      const ddOpts: DataDrivenReplayOptions = {
+        script,
+        data,
+        speed: replaySpeed,
+        selectorTypes,
+        onBeforeAction: async (step) => {
+          callbacks.onStepStart?.(script.steps.indexOf(step));
+          return true;
+        },
+        onError: (step, error) => {
+          callbacks.onError?.(`${step.type}: ${error.message}`);
+          return "skip";
+        },
+      };
+      if (callbacks.onRunComplete) {
+        ddOpts.onRunComplete = callbacks.onRunComplete;
+      }
+      const ddReplayer = new DataDrivenReplayer(ddOpts);
+      activeDataDriven = ddReplayer;
+
+      try {
+        const summary = await ddReplayer.run();
+        callbacks.onFinish?.(summary);
+      } finally {
+        activeDataDriven = null;
+      }
+    },
+
+    parseCsv(text: string): Record<string, string>[] {
+      return csvParse(text);
+    },
+
+    resolveValue(template: string, vars?: Record<string, string | (() => string)>): string {
+      return resolveValue(template, vars ?? {});
+    },
+
+    setVariableResolution(enabled: boolean): void {
+      enableVariables = enabled;
+    },
+
+    getVariableResolution(): boolean {
+      return enableVariables;
+    },
+
+    setReplaySpeed(speed: number): void {
+      replaySpeed = speed;
+    },
+
+    getReplaySpeed(): number {
+      return replaySpeed;
+    },
+
+    skipToStep(n: number): void {
+      activeReplayer?.skipToStep(n);
+    },
+
+    setSelectorTypes(types: SelectorTypePriority[] | undefined): void {
+      selectorTypes = types;
+    },
+
+    getSelectorTypes(): SelectorTypePriority[] | undefined {
+      return selectorTypes;
+    },
+
+    abortDataDriven(): void {
+      activeDataDriven?.abort();
+      activeDataDriven = null;
     },
 
     pauseReplay() {
@@ -118,10 +236,16 @@ export function createToolboxCoreFacade() {
     stopReplay() {
       activeReplayer?.stop();
       activeReplayer = null;
+      activeDataDriven?.abort();
+      activeDataDriven = null;
     },
 
     isReplaying() {
-      return activeReplayer !== null;
+      return activeReplayer !== null || activeDataDriven !== null;
+    },
+
+    isDataDrivenRunning() {
+      return activeDataDriven !== null;
     },
 
     exportSessionToPlaywright(session: StoredSessionV2): string {

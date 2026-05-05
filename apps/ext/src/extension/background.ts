@@ -69,13 +69,8 @@ async function injectIntoTab(tabId: number, retries = MAX_RETRIES): Promise<void
       return;
     } catch (error) {
       if (attempt < retries) {
-        console.warn(
-          `[kazu-fira-ext] inject attempt ${attempt}/${retries} failed, retrying in ${RETRY_DELAY_MS}ms`,
-          error,
-        );
         await sleep(RETRY_DELAY_MS);
       } else {
-        console.error(`[kazu-fira-ext] inject failed after ${retries} attempts`, error);
         throw error;
       }
     }
@@ -130,12 +125,6 @@ chrome.action.onClicked.addListener(async (tab) => {
 
   const enabled = await toggleAutoInjectForOrigin(origin);
 
-  console.info("[kazu-fira-ext] action.clicked", {
-    tabId: tab.id,
-    url: tab.url,
-    enabled,
-  });
-
   await chrome.action.setBadgeText({ tabId: tab.id, text: enabled ? "ON" : "" });
   await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#2563eb" });
 
@@ -143,9 +132,7 @@ chrome.action.onClicked.addListener(async (tab) => {
 
   try {
     await injectIntoTab(tab.id);
-  } catch (error) {
-    console.error("[kazu-fira-ext] inject failed", error);
-  }
+  } catch (_error) {}
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -163,9 +150,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     await injectIntoTab(tabId);
     await chrome.action.setBadgeText({ tabId, text: "ON" });
     await chrome.action.setBadgeBackgroundColor({ tabId, color: "#2563eb" });
-  } catch (error) {
-    console.error("[kazu-fira-ext] auto-inject failed", error);
-  }
+  } catch (_error) {}
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

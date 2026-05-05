@@ -51,6 +51,9 @@ jobs:
       - name: Tree-shake smoke test
         run: bun run test:tree-shake
 
+      - name: Bundle size check
+        run: bun run size
+
       - name: Build extension artifact
         run: bun --filter @itskazu/ext run build:ext && bun --filter @itskazu/ext run zip:ext
 

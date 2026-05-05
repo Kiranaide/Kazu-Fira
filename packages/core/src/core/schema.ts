@@ -1,5 +1,15 @@
+/** Current form script schema version. */
 export const FORMSCRIPT_VERSION = 2 as const;
 
+/**
+ * Discriminated union of selector strategies for element resolution.
+ *
+ * - `id` — matches by element id
+ * - `name` — matches by input name attribute
+ * - `data` — matches by data-* attribute
+ * - `aria` — matches by aria-label
+ * - `css` — arbitrary CSS selector
+ */
 export type SelectorStrategy =
   | { kind: "id"; value: string }
   | { kind: "name"; value: string }
@@ -32,6 +42,20 @@ export type SelectorSource = "testid" | "role" | "label" | "placeholder" | "name
 
 export type SelectorConfidence = "high" | "medium" | "low";
 
+/**
+ * Fallback selectors for resilient element resolution.
+ * Attempted in priority order when primary selector fails.
+ */
+export interface SelectorFallbacks {
+  testId?: string;
+  ariaRole?: string;
+  ariaLabel?: string;
+  labelText?: string;
+  inputName?: string;
+  inputType?: string;
+  cssSelector?: string;
+}
+
 export interface StepMetadata {
   controlType?: ControlType;
   commitReason?: CommitReason;
@@ -57,6 +81,9 @@ export type AssertionType =
 export type AssertionOperator = "equals" | "contains" | "matches" | "gt" | "gte" | "lt" | "lte";
 export type AssertionProperty = "visible" | "value" | "text" | "checked";
 
+/**
+ * A step that asserts a condition about an element's state.
+ */
 export type AssertStep = {
   type: "assert";
   selector?: SelectorStrategy;
@@ -67,6 +94,17 @@ export type AssertStep = {
   timestamp: number;
 };
 
+/**
+ * Discriminated union of all possible script step types.
+ *
+ * - `input` — text entry on input/textarea elements
+ * - `click` — mouse click on interactive elements
+ * - `keyboard` — special key press (Enter, Tab, Escape)
+ * - `select` — option selection on select elements
+ * - `navigate` — page navigation (link, form, popstate)
+ * - `wait` — pause for a duration
+ * - `assert` — element state assertion
+ */
 export type FormScriptStep =
   | {
       type: "input";
@@ -74,12 +112,14 @@ export type FormScriptStep =
       value: string;
       timestamp: number;
       metadata?: StepMetadata;
+      fallbacks?: SelectorFallbacks;
     }
   | {
       type: "click";
       selector: SelectorStrategy;
       timestamp: number;
       metadata?: StepMetadata;
+      fallbacks?: SelectorFallbacks;
     }
   | {
       type: "keyboard";
@@ -87,6 +127,7 @@ export type FormScriptStep =
       key: string;
       timestamp: number;
       metadata?: StepMetadata;
+      fallbacks?: SelectorFallbacks;
     }
   | {
       type: "select";
@@ -94,6 +135,7 @@ export type FormScriptStep =
       value: string;
       timestamp: number;
       metadata?: StepMetadata;
+      fallbacks?: SelectorFallbacks;
     }
   | {
       type: "navigate";
@@ -107,6 +149,7 @@ export type FormScriptStep =
     }
   | AssertStep;
 
+/** Timing data for a single script step execution. */
 export interface StepTiming {
   stepIndex: number;
   type: FormScriptStep["type"];
@@ -116,6 +159,18 @@ export interface StepTiming {
   durationMs: number;
 }
 
+/** Result of a single assertion step execution. */
+export interface AssertionResult {
+  stepIndex: number;
+  assertion: AssertionType;
+  selector?: SelectorStrategy;
+  expected?: string | number;
+  actual?: string | number;
+  passed: boolean;
+  error?: string;
+}
+
+/** Aggregate performance and assertion results from a replay run. */
 export interface ReplayPerformanceResult {
   scriptId: string;
   scriptName: string;
@@ -127,8 +182,13 @@ export interface ReplayPerformanceResult {
   startTime: number;
   endTime: number;
   stepsPerSecond: number;
+  assertions: AssertionResult[];
 }
 
+/**
+ * Schema for a recorded form interaction script.
+ * Contains metadata and ordered steps for replay.
+ */
 export interface FormScript {
   version: typeof FORMSCRIPT_VERSION;
   id: string;

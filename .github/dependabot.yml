@@ -4,32 +4,21 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "Asia/Jakarta"
     open-pull-requests-limit: 10
-    labels:
-      - "dependencies"
-    commit-message:
-      prefix: "chore"
-      prefix-development: "chore"
     groups:
-      dev-deps:
+      dev-dependencies:
         patterns:
           - "@biomejs/*"
+          - "@changesets/*"
           - "@types/*"
+          - "typedoc*"
+          - "vitepress"
           - "typescript"
-          - "vitest"
-          - "@vitest/*"
-          - "tsup"
-          - "jsdom"
-      test-deps:
+      runtime-dependencies:
         patterns:
-          - "@playwright/*"
-          - "playwright"
+          - "kazu-fira"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"

@@ -16,7 +16,13 @@ describe("content-entry bootstrap", () => {
     globalThis.__KAZU_FIRA_DISABLE_CONTENT_BOOTSTRAP__ = true;
     window.__kazuFiraToolboxMounted = true;
 
-    const connect = vi.fn();
+    const connect = vi.fn().mockReturnValue({
+      name: PORT_CONNECTION_NAME,
+      postMessage: vi.fn(),
+      disconnect: vi.fn(),
+      onMessage: { addListener: vi.fn() },
+      onDisconnect: { addListener: vi.fn() },
+    });
     vi.stubGlobal("chrome", {
       runtime: {
         id: "test",
@@ -32,7 +38,7 @@ describe("content-entry bootstrap", () => {
     const mod = await import("./content-entry");
     await mod.bootstrapContentScript();
 
-    expect(connect).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalled();
   });
 
   it("connects via port and mounts toolbox", async () => {

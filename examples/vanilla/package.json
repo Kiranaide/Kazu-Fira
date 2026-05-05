@@ -1,0 +1,11 @@
+{
+  "name": "@examples/vanilla",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx serve ."
+  },
+  "dependencies": {
+    "kazu-fira": "workspace:*"
+  }
+}

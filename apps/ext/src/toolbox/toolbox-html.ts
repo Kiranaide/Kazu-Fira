@@ -146,6 +146,11 @@ const TOOLBOX_HTML = `<style>
 .step-text{font-size:11px;color:var(--text-2);letter-spacing:-0.01em;font-family:var(--font-ui)}
 .step-text.active{color:var(--text-1);font-weight:600}
 .step-text.done{color:var(--text-3);text-decoration:line-through;text-decoration-color:var(--surface-3)}
+.step-timing{font-size:9px;font-family:var(--font-mono);color:var(--text-3);margin-left:auto;flex-shrink:0;padding-left:4px}
+.step-timing.err{color:var(--danger)}
+.step.has-err{background:var(--danger-dim)}
+.step.skipable{cursor:pointer}
+.step.skipable:hover{background:var(--surface-3)}
 .step-type{display:inline-flex;font-size:7px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;padding:1px 5px;border-radius:4px;font-family:var(--font-mono);flex-shrink:0;line-height:1.5;margin-right:1px;transition:opacity var(--transition)}
 .step-type.click{background:rgba(61,142,240,0.13);color:#5b9cf5}
 .step-type.input{background:rgba(29,179,122,0.13);color:#2ecc81}
@@ -166,6 +171,41 @@ const TOOLBOX_HTML = `<style>
 .log-msg{color:var(--text-2)}
 .adv-col{display:none;flex-direction:column;gap:6px}
 .adv-col.show{display:flex}
+.adv-section{padding:8px 11px;border-top:1px solid var(--border)}
+.adv-section:first-child{border-top:none}
+.adv-section-title{font-size:9px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;color:var(--text-3);margin-bottom:6px;font-family:var(--font-ui)}
+.adv-row{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.adv-label{font-size:10px;color:var(--text-2);font-family:var(--font-ui);flex-shrink:0}
+.adv-slider{flex:1;height:3px;-webkit-appearance:none;appearance:none;background:var(--surface-3);border-radius:2px;outline:none;cursor:pointer}
+.adv-slider::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:var(--pink);border:2px solid var(--surface-1);cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,0.4)}
+.adv-slider::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--pink);border:2px solid var(--surface-1);cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,0.4)}
+.adv-slider-val{font-size:10px;font-family:var(--font-mono);color:var(--text-1);min-width:32px;text-align:right}
+.chip-group{display:flex;gap:3px;flex-wrap:wrap}
+.chip{font-family:var(--font-ui);font-size:8px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase;padding:2px 7px;border-radius:var(--radius-pill);border:1px solid var(--border);background:var(--surface-2);color:var(--text-3);cursor:pointer;transition:all var(--transition)}
+.chip.active{background:var(--pink-dim);border-color:var(--border-accent);color:var(--pink)}
+.chip:hover:not(.active){border-color:var(--border-hover);color:var(--text-2)}
+.toggle-row{display:flex;align-items:center;justify-content:space-between;padding:4px 0}
+.toggle{position:relative;width:28px;height:16px;background:var(--surface-3);border-radius:var(--radius-pill);cursor:pointer;transition:background var(--transition);border:none;padding:0;flex-shrink:0}
+.toggle.active{background:var(--pink)}
+.toggle::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--text-1);transition:transform var(--transition)}
+.toggle.active::after{transform:translateX(12px)}
+.csv-area{margin-top:4px;display:flex;flex-direction:column;gap:4px}
+.csv-textarea{background:var(--surface-2);border:1px solid var(--border);color:var(--text-2);border-radius:var(--radius-sm);padding:6px 8px;font:10px/1.4 var(--font-mono);resize:vertical;min-height:48px;max-height:120px;width:100%}
+.csv-textarea::placeholder{color:var(--text-3)}
+.csv-parse-btn{font-family:var(--font-ui);font-size:9px;font-weight:600;padding:4px 10px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);cursor:pointer;align-self:flex-end;transition:all var(--transition)}
+.csv-parse-btn:hover{background:var(--surface-3);color:var(--text-1)}
+.csv-parse-btn:disabled{opacity:0.4;cursor:not-allowed}
+.csv-summary{font-size:9px;color:var(--text-3);font-family:var(--font-ui);padding:2px 0}
+.dd-result{display:flex;gap:6px;margin-top:4px}
+.dd-stat{padding:3px 8px;border-radius:var(--radius-sm);font-size:9px;font-weight:600;font-family:var(--font-mono)}
+.dd-stat.pass{background:var(--success-dim);color:var(--success)}
+.dd-stat.fail{background:var(--danger-dim);color:var(--danger)}
+.dd-stat.total{background:var(--surface-3);color:var(--text-3)}
+.assert-list{display:flex;flex-direction:column;gap:2px;max-height:80px;overflow-y:auto}
+.assert-item{display:flex;align-items:center;gap:6px;padding:3px 0;font-size:10px;font-family:var(--font-mono)}
+.assert-dot{width:5px;height:5px;border-radius:50%;flex-shrink:0}
+.assert-dot.pass{background:var(--success)}
+.assert-dot.fail{background:var(--danger)}
 .assert-modal{position:fixed;inset:0;background:rgba(2,6,23,.55);display:none;align-items:center;justify-content:center;z-index:101}
 .assert-modal.open{display:flex}
 .assert-card{width:min(380px,92vw);background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius);padding:12px;display:flex;flex-direction:column;gap:10px}
@@ -185,6 +225,23 @@ const TOOLBOX_HTML = `<style>
 ::-webkit-scrollbar-track{background:transparent;border-radius:4px}
 ::-webkit-scrollbar-thumb{background:var(--surface-3);border-radius:4px;border:2px solid transparent;background-clip:content-box}
 ::-webkit-scrollbar-thumb:hover{background:var(--surface-2);background-clip:content-box}
+.toast-container{position:fixed;top:12px;right:12px;z-index:200;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.toast{pointer-events:auto;font-family:var(--font-ui);font-size:11px;padding:8px 12px;border-radius:var(--radius-sm);box-shadow:0 4px 12px rgba(0,0,0,0.35);display:flex;align-items:center;gap:8px;max-width:260px;animation:toast-in 0.22s cubic-bezier(0.34,1.3,0.64,1) both}
+.toast.out{animation:toast-out 0.18s ease-in both}
+.toast.success{background:#1a3a2a;border:1px solid rgba(29,179,122,0.3);color:var(--success)}
+.toast.error{background:#3a1a1a;border:1px solid rgba(232,67,58,0.3);color:var(--danger)}
+.toast.info{background:#1a2a3a;border:1px solid rgba(61,142,240,0.3);color:var(--info)}
+@keyframes toast-in{from{opacity:0;transform:translateX(40px) scale(0.9)}to{opacity:1;transform:translateX(0) scale(1)}}
+@keyframes toast-out{from{opacity:1;transform:translateX(0) scale(1)}to{opacity:0;transform:translateX(40px) scale(0.9)}}
+.var-editor{display:flex;flex-direction:column;gap:2px}
+.var-row{display:flex;gap:4px;align-items:center}
+.var-row input{flex:1;background:var(--surface-2);border:1px solid var(--border);color:var(--text-1);border-radius:var(--radius-sm);padding:4px 6px;font:10px/1.4 var(--font-mono);min-width:0}
+.var-row input::placeholder{color:var(--text-3)}
+.var-del-btn{font-family:var(--font-ui);font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-3);cursor:pointer;flex-shrink:0;line-height:1.4}
+.var-del-btn:hover{background:var(--danger-dim);color:var(--danger);border-color:rgba(232,67,58,0.3)}
+.var-add-btn{font-family:var(--font-ui);font-size:9px;font-weight:600;padding:3px 8px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);cursor:pointer;margin-top:4px;align-self:flex-start;transition:all var(--transition)}
+.var-add-btn:hover{background:var(--surface-3);color:var(--text-1)}
+.var-ref{font-size:9px;color:var(--text-3);padding:3px 6px;background:var(--surface-3);border-radius:4px;font-family:var(--font-mono);line-height:1.5;margin-top:4px}
 </style>
 <button class="fab" id="toolbox-fab">
   <svg class="icon-open" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"><line x1="2.5" y1="4" x2="13.5" y2="4"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="12" x2="13.5" y2="12"/></svg>
@@ -281,7 +338,65 @@ const TOOLBOX_HTML = `<style>
         </div>
       </div>
     </div>
-    <div class="panel" id="p-log">
+    <div class="panel" id="p-adv-config">
+    <div class="panel-head" data-panel="p-adv-config">
+      <span class="panel-label">Advanced Config</span>
+      <div class="panel-right">
+        <svg class="chevron open" id="chev-p-adv-config" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="2,4 6,8 10,4"/></svg>
+      </div>
+    </div>
+    <div class="panel-body" id="body-p-adv-config">
+      <div class="adv-section">
+        <div class="adv-section-title">Selector Priority</div>
+        <div class="chip-group" id="toolbox-selector-chips">
+          <button class="chip" data-selector="testid">testid</button>
+          <button class="chip" data-selector="aria">aria</button>
+          <button class="chip" data-selector="label">label</button>
+          <button class="chip" data-selector="name">name</button>
+          <button class="chip active" data-selector="css">css</button>
+        </div>
+      </div>
+      <div class="adv-section">
+        <div class="adv-section-title">Replay Speed</div>
+        <div class="adv-row">
+          <span class="adv-label">0.5x</span>
+          <input class="adv-slider" id="toolbox-speed-slider" type="range" min="0.1" max="5" step="0.1" value="1">
+          <span class="adv-slider-val" id="toolbox-speed-val">1x</span>
+        </div>
+      </div>
+      <div class="adv-section">
+        <div class="toggle-row">
+          <span class="adv-section-title" style="margin:0">Variable Resolution</span>
+          <button class="toggle" id="toolbox-var-toggle" role="switch" aria-checked="false"></button>
+        </div>
+        <div class="var-editor" id="toolbox-var-editor" style="display:none;margin-top:4px">
+          <div id="toolbox-var-rows"></div>
+          <button class="var-add-btn" id="toolbox-var-add">+ Add variable</button>
+          <div class="var-ref">Built-ins: {{timestamp}} {{uuid}} {{date}} {{randomInt(1,100)}}</div>
+        </div>
+      </div>
+      <div class="adv-section">
+        <div class="adv-section-title">Data-Driven Replay</div>
+        <div class="csv-area">
+          <textarea class="csv-textarea" id="toolbox-csv-input" placeholder="Paste CSV data (header row required)&#10;email,password&#10;user1@test.com,pass1&#10;user2@test.com,pass2"></textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="csv-summary" id="toolbox-csv-summary"></span>
+            <div style="display:flex;gap:4px">
+              <button class="csv-parse-btn" id="toolbox-csv-upload" title="Upload CSV file">📂</button>
+              <button class="csv-parse-btn" id="toolbox-csv-run" disabled>▶ Data Run</button>
+            </div>
+          </div>
+          <input type="file" accept=".csv" id="toolbox-csv-file" style="display:none">
+          <div class="dd-result" id="toolbox-dd-result"></div>
+        </div>
+      </div>
+      <div class="adv-section" id="toolbox-assert-results-section" style="display:none">
+        <div class="adv-section-title">Assertion Results</div>
+        <div class="assert-list" id="toolbox-assert-list"></div>
+      </div>
+    </div>
+  </div>
+  <div class="panel" id="p-log">
       <div class="panel-head" data-panel="p-log">
         <span class="panel-label">System log</span>
         <div class="panel-right">
@@ -302,6 +417,7 @@ const TOOLBOX_HTML = `<style>
     </div>
   </div>
 </div>
+<div class="toast-container" id="toolbox-toast-container"></div>
 <div class="assert-modal" id="toolbox-assert-modal">
   <div class="assert-card">
     <div class="assert-title">Add assertion step</div>

@@ -30,11 +30,6 @@ export async function createProxyServer(options: CliOptions): Promise<void> {
   const upstreamHost = options.host ?? "localhost";
   const upstream = `http://${upstreamHost}:${appPort}`;
 
-  console.log(`\n🌐 Starting proxy server...`);
-  console.log(`   Proxy to: ${upstream}`);
-  console.log(`   Workspace: ${workspace}`);
-  console.log(`   Open http://localhost:${port} in your browser\n`);
-
   const server = http.createServer(async (req, res) => {
     if (!req.url) {
       res.statusCode = 400;

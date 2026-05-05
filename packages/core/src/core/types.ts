@@ -11,14 +11,19 @@ export type ActionType =
   | "radio"
   | "file";
 
+/** Extracted selector strategies and metadata from a DOM element. */
 export interface ElementSelector {
   strategies: SelectorStrategy[];
   label?: string;
   fieldType?: string;
   source?: "testid" | "role" | "label" | "placeholder" | "name" | "id" | "css";
   confidence?: "high" | "medium" | "low";
+  inputName?: string;
+  inputType?: string;
+  ariaRole?: string;
 }
 
+/** Internal selector strategy with confidence scoring. */
 export interface SelectorStrategy {
   type: "id" | "name" | "aria-label" | "data-testid" | "css" | "xpath";
   value: string;
@@ -26,6 +31,7 @@ export interface SelectorStrategy {
   source?: "testid" | "role" | "label" | "placeholder" | "name" | "id" | "css";
 }
 
+/** Raw recorded action before coalescing into script steps. */
 export interface RecordedAction {
   id: string;
   type: ActionType;
@@ -43,6 +49,7 @@ export interface RecordedAction {
     | undefined;
 }
 
+/** Raw recorded script output from Recorder.stop(). */
 export interface RecordedScript {
   version: 2;
   name: string;
@@ -54,6 +61,7 @@ export interface RecordedScript {
   actions?: RecordedAction[];
 }
 
+/** Configuration options for the Recorder. */
 export interface RecorderOptions {
   root?: HTMLElement | ShadowRoot;
   ignore?: string[];
@@ -63,6 +71,15 @@ export interface RecorderOptions {
   hooks?: KazuFiraHooks;
 }
 
+/** Priority order for selector strategy resolution during replay. */
+export type SelectorTypePriority = "testid" | "aria" | "label" | "name" | "css";
+
+/** Runtime context injected into script replay. */
+export interface ScriptContext {
+  variables?: Record<string, string | (() => string)>;
+}
+
+/** Configuration options for the Replayer. */
 export interface ReplayOptions {
   script: FormScript;
   expectedOrigin?: string;
@@ -75,8 +92,11 @@ export interface ReplayOptions {
   highlight?: boolean;
   highlightElement?: ((el: Element) => void) | undefined;
   hooks?: KazuFiraHooks;
+  selectorTypes?: SelectorTypePriority[];
+  context?: ScriptContext;
 }
 
+/** Lifecycle hooks called during record and replay. */
 export interface KazuFiraHooks {
   onRecordStart?: () => void;
   onRecordStop?: (script: FormScript) => void;
@@ -87,6 +107,7 @@ export interface KazuFiraHooks {
   onError?: (err: Error, context: "record" | "replay") => void;
 }
 
+/** Plugin interface for extending Kazu-Fira with custom hooks. */
 export interface KazuFiraPlugin {
   name: string;
   install(hooks: KazuFiraHooks): void;

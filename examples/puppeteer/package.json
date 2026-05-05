@@ -1,0 +1,12 @@
+{
+  "name": "@examples/puppeteer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node record.mjs"
+  },
+  "dependencies": {
+    "kazu-fira": "workspace:*",
+    "puppeteer": "^24.0.0"
+  }
+}

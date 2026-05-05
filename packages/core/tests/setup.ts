@@ -1,4 +1,5 @@
 import { performance as nodePerformance } from "node:perf_hooks";
+// @ts-expect-error - jsdom has no types, used via JSDOM constructor only
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {

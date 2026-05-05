@@ -1,6 +1,21 @@
 import { getEventTargetElement, isFormField, matchesAnySelector } from "../utils/dom";
 import { nanoid } from "../utils/nanoid";
 import {
+  buildDatepickerCommitMetadata,
+  inferDatepickerValueFromOpenPicker,
+  isReactDatePickerInput,
+  isReactDatePickerInputLike,
+  isReactDatePickerMonthOrYearSelect,
+  parseReactDatepickerAriaLabel,
+} from "./datepicker-detector";
+import {
+  getCoalesceInputActionIndex,
+  getLastInputStepIndex,
+  mergeInputActionAt,
+  mergeInputStepAt,
+} from "./input-coalescer";
+import { isOptionOwnedByReactSelectInput, isReactSelectInput } from "./react-select-detector";
+import {
   FORMSCRIPT_VERSION,
   type FormScript,
   type FormScriptStep,
@@ -96,9 +111,8 @@ export class Recorder {
   private options: RecorderOptions;
   private controllers: AbortController[] = [];
   private stopWatchingShadowRoots: (() => void) | undefined;
-  private lastKeyboardEvent:
-    | { selectorValue: string; key: string; timestamp: number }
-    | undefined = undefined;
+  private lastKeyboardEvent: { selectorValue: string; key: string; timestamp: number } | undefined =
+    undefined;
   private lastReactSelectInput: HTMLInputElement | null = null;
   private activeDatepickerInput: HTMLInputElement | null = null;
   private state: RecorderState = { isRecording: false, stepCount: 0 };
@@ -255,13 +269,26 @@ export class Recorder {
       metadata,
     );
 
-    const coalesceTargetIndex = this.getCoalesceInputActionIndex(type, selector, value, baseTimestamp);
+    const coalesceTargetIndex = getCoalesceInputActionIndex(
+      this.actions,
+      type,
+      selector,
+      value,
+      baseTimestamp,
+    );
     if (coalesceTargetIndex !== null) {
-      this.mergeInputActionAt(coalesceTargetIndex, value, baseTimestamp, delay);
+      mergeInputActionAt(
+        this.actions,
+        coalesceTargetIndex,
+        value,
+        baseTimestamp,
+        delay,
+        this.options.captureDelay !== false,
+      );
       if (step && step.type === "input") {
-        const stepIndex = this.getLastInputStepIndex();
+        const stepIndex = getLastInputStepIndex(this.steps);
         if (stepIndex !== null) {
-          this.mergeInputStepAt(stepIndex, step.value, step.timestamp);
+          mergeInputStepAt(this.steps, stepIndex, step.value, step.timestamp);
           const existing = this.steps[stepIndex];
           if (existing && existing.type === "input") {
             if (step.metadata) {
@@ -286,93 +313,6 @@ export class Recorder {
     }
 
     this.steps.push(mapped);
-  }
-
-  private getCoalesceInputActionIndex(
-    type: RecordedAction["type"],
-    selector: RecordedAction["selector"],
-    value: string | boolean | string[] | undefined,
-    timestamp: number,
-  ): number | null {
-    if ((type !== "input" && type !== "change") || typeof value !== "string") {
-      return null;
-    }
-    const candidateIndex = this.getLastInputLikeActionIndex();
-    if (candidateIndex === null) {
-      return null;
-    }
-    const candidate = this.actions[candidateIndex];
-    if (!candidate) {
-      return null;
-    }
-    const lastPrimary = candidate.selector.strategies[0]?.value;
-    const currentPrimary = selector.strategies[0]?.value;
-    if (!lastPrimary || !currentPrimary || lastPrimary !== currentPrimary) {
-      return null;
-    }
-    return timestamp - candidate.timestamp <= 1500 ? candidateIndex : null;
-  }
-
-  private getLastInputLikeActionIndex(): number | null {
-    const last = this.actions.at(-1);
-    if (!last) {
-      return null;
-    }
-    if (last.type === "input" || last.type === "change") {
-      return this.actions.length - 1;
-    }
-    // Blur-by-Tab often produces keyboard immediately before change.
-    if (last.type === "keyboard") {
-      const previousIndex = this.actions.length - 2;
-      const previous = this.actions[previousIndex];
-      if (previous && (previous.type === "input" || previous.type === "change")) {
-        return previousIndex;
-      }
-    }
-    return null;
-  }
-
-  private mergeInputActionAt(
-    index: number,
-    value: string | boolean | string[] | undefined,
-    timestamp: number,
-    delay: number,
-  ): void {
-    const action = this.actions[index];
-    if (!action) {
-      return;
-    }
-    action.type = "input";
-    action.value = value;
-    action.delay += this.options.captureDelay === false ? 0 : delay;
-    action.timestamp = timestamp;
-  }
-
-  private getLastInputStepIndex(): number | null {
-    const lastStep = this.steps.at(-1);
-    if (!lastStep) {
-      return null;
-    }
-    if (lastStep.type === "input") {
-      return this.steps.length - 1;
-    }
-    if (lastStep.type === "keyboard") {
-      const previousIndex = this.steps.length - 2;
-      const previous = this.steps[previousIndex];
-      if (previous && previous.type === "input") {
-        return previousIndex;
-      }
-    }
-    return null;
-  }
-
-  private mergeInputStepAt(index: number, value: string, timestamp: number): void {
-    const step = this.steps[index];
-    if (!step || step.type !== "input") {
-      return;
-    }
-    step.value = value;
-    step.timestamp = timestamp;
   }
 
   private shouldIgnore(el: Element): boolean {
@@ -447,7 +387,7 @@ export class Recorder {
         return;
       }
 
-       if (el.type === "checkbox") {
+      if (el.type === "checkbox") {
         this.capture("input", el, String(el.checked));
         return;
       }
@@ -549,7 +489,8 @@ export class Recorder {
     if (!isOptionOwnedByReactSelectInput(input, target)) {
       return false;
     }
-    const optionId = target.getAttribute("data-value") ?? target.getAttribute("data-id") ?? undefined;
+    const optionId =
+      target.getAttribute("data-value") ?? target.getAttribute("data-id") ?? undefined;
     const optionLabel = target.textContent?.trim() ?? undefined;
     const metadata: StepMetadata = {
       controlType: "react-select",
@@ -693,7 +634,10 @@ function inferControlType(
   }
   if (el.getAttribute("role") === "combobox") return "react-select";
   if (fieldType === "button" || type === "click") return "button";
-  if (fieldType === "number" || /currency|amount|limit|price/i.test(el.getAttribute("name") ?? "")) {
+  if (
+    fieldType === "number" ||
+    /currency|amount|limit|price/i.test(el.getAttribute("name") ?? "")
+  ) {
     return "currency";
   }
   if (
@@ -723,166 +667,4 @@ function inferCommitReason(
     if (sameField && near && lastKeyboardEvent.key === "Enter") return "enter";
   }
   return type === "input" ? "input" : "unknown";
-}
-
-function isReactSelectInput(target: Element): target is HTMLInputElement {
-  if (!(target instanceof HTMLInputElement)) {
-    return false;
-  }
-  return (
-    target.getAttribute("role") === "combobox" &&
-    target.id.startsWith("react-select-")
-  );
-}
-
-function isOptionOwnedByReactSelectInput(input: HTMLInputElement, option: Element): boolean {
-  const controlsId = input.getAttribute("aria-controls");
-  if (controlsId) {
-    const controlledMenu = document.getElementById(controlsId);
-    if (controlledMenu?.contains(option)) {
-      return true;
-    }
-  }
-
-  const activeDescendant = input.getAttribute("aria-activedescendant");
-  if (activeDescendant && option.id === activeDescendant) {
-    return true;
-  }
-
-  if (
-    option.getAttribute("data-value") !== null ||
-    option.getAttribute("data-id") !== null
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
-function buildDatepickerCommitMetadata(
-  reason: "input" | "change" | "blur",
-  normalizedValue?: string,
-): StepMetadata {
-  const metadata: StepMetadata = {
-    controlType: "datepicker",
-    commitReason: reason,
-  };
-  if (normalizedValue) {
-    metadata.normalizedValue = normalizedValue;
-  }
-  return metadata;
-}
-
-function inferDatepickerValueFromOpenPicker(): { displayValue: string; isoDate: string } | null {
-  const poppers = Array.from(document.querySelectorAll(".react-datepicker-popper"));
-  const visiblePopper = poppers.find(
-    (candidate) => candidate instanceof HTMLElement && isVisible(candidate),
-  );
-  if (!(visiblePopper instanceof HTMLElement)) {
-    return null;
-  }
-
-  const monthSelect = visiblePopper.querySelector(".react-datepicker__month-select");
-  const yearSelect = visiblePopper.querySelector(".react-datepicker__year-select");
-  const activeDay = visiblePopper.querySelector(
-    ".react-datepicker__day--selected, .react-datepicker__day--keyboard-selected",
-  );
-  if (
-    !(monthSelect instanceof HTMLSelectElement) ||
-    !(yearSelect instanceof HTMLSelectElement) ||
-    !(activeDay instanceof HTMLElement)
-  ) {
-    return null;
-  }
-
-  const month = Number(monthSelect.value) + 1;
-  const year = Number(yearSelect.value);
-  const day = Number(activeDay.textContent?.trim() ?? "");
-  if (!Number.isFinite(month) || !Number.isFinite(year) || !Number.isFinite(day)) {
-    return null;
-  }
-
-  const mm = String(month).padStart(2, "0");
-  const dd = String(day).padStart(2, "0");
-  const yyyy = String(year);
-  return {
-    displayValue: `${mm}/${dd}/${yyyy}`,
-    isoDate: `${yyyy}-${mm}-${dd}`,
-  };
-}
-
-function isVisible(el: HTMLElement): boolean {
-  const style = window.getComputedStyle(el);
-  return style.display !== "none" && style.visibility !== "hidden";
-}
-
-function isReactDatePickerInput(target: Element): target is HTMLInputElement {
-  if (!(target instanceof HTMLInputElement)) {
-    return false;
-  }
-  return (
-    target.classList.contains("react-datepicker-ignore-onclickoutside") ||
-    target.closest(".react-datepicker-wrapper") !== null
-  );
-}
-
-function isReactDatePickerInputLike(target: HTMLInputElement): boolean {
-  return (
-    target.classList.contains("react-datepicker-ignore-onclickoutside") ||
-    target.closest(".react-datepicker-wrapper") !== null
-  );
-}
-
-function isReactDatePickerMonthOrYearSelect(el: HTMLSelectElement): boolean {
-  return (
-    el.classList.contains("react-datepicker__month-select") ||
-    el.classList.contains("react-datepicker__year-select")
-  );
-}
-
-function parseReactDatepickerAriaLabel(
-  ariaLabel: string,
-): { isoDate: string; displayValue: string } | null {
-  const parsed = ariaLabel.match(
-    /^(?:Choose\s+)?(?:Today\s*,\s*)?(?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\s*,\s+([A-Za-z]+)\s+(\d+)(?:st|nd|rd|th)\s*,\s+(\d{4})(?:\s*,\s*selected)?$/i,
-  );
-  if (!parsed) {
-    return null;
-  }
-  const [, monthName, dayRaw, yearRaw] = parsed;
-  if (!monthName || !dayRaw || !yearRaw) {
-    return null;
-  }
-  const month = monthNameToNumber(monthName);
-  const day = Number(dayRaw);
-  const year = Number(yearRaw);
-  if (!month || !Number.isFinite(day) || !Number.isFinite(year)) {
-    return null;
-  }
-  const mm = String(month).padStart(2, "0");
-  const dd = String(day).padStart(2, "0");
-  const yyyy = String(year);
-  return {
-    isoDate: `${yyyy}-${mm}-${dd}`,
-    displayValue: `${mm}/${dd}/${yyyy}`,
-  };
-}
-
-function monthNameToNumber(monthName: string): number | null {
-  const months = [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-  ];
-  const index = months.indexOf(monthName.toLowerCase());
-  return index >= 0 ? index + 1 : null;
 }

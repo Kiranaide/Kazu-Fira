@@ -1,3 +1,4 @@
+import { cssEscape } from "../utils/dom";
 import type { SelectorStrategy as FormSelectorStrategy } from "./schema";
 import type { ElementSelector, SelectorStrategy } from "./types";
 
@@ -9,7 +10,7 @@ export function extractSelectors(el: Element): ElementSelector {
   if (el.id && !isDynamicId(el.id)) {
     strategies.push({
       type: "id",
-      value: `#${CSS.escape(el.id)}`,
+      value: `#${cssEscape(el.id)}`,
       confidence: 1.0,
       source: "id",
     });
@@ -196,7 +197,7 @@ export function selectorStrategyToQuery(selector: FormSelectorStrategy): string 
 }
 
 function queryById(id: string): string {
-  const escaped = CSS.escape(id);
+  const escaped = cssEscape(id);
   const fallbackSuffix = getReactSelectStableSuffix(id);
   if (!fallbackSuffix) {
     return `#${escaped}`;
@@ -305,7 +306,7 @@ function buildElementSegment(el: Element, options: { includeNthOfType: boolean }
   const classes = [...el.classList]
     .filter((c) => !isDynamicClass(c))
     .slice(0, 2)
-    .map((cls) => `.${CSS.escape(cls)}`)
+    .map((cls) => `.${cssEscape(cls)}`)
     .join("");
 
   let segment = [tag, type && `[type="${type}"]`, classes].filter(Boolean).join("");
@@ -338,8 +339,19 @@ function isUniqueSelector(selector: string, target: Element): boolean {
   }
 }
 
+export function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function escapeAttributeValue(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/'/g, "\\'")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t")
+    .replace(/>/g, "\\>");
 }
 
 function isDynamicClass(cls: string): boolean {
@@ -388,7 +400,7 @@ function resolveReactSelectFallback(
 
   const inputMatch = selector.value.match(/^react-select-\d+-input$/);
   if (inputMatch) {
-    const input = root.querySelector(`#${CSS.escape(selector.value)}`);
+    const input = root.querySelector(`#${cssEscape(selector.value)}`);
     return input instanceof Element ? input : null;
   }
 
@@ -436,10 +448,12 @@ function resolveReactDatePickerFallback(
     }
 
     const [, month, day, year] = parsed;
+    const safeDay = day ?? "";
     const candidates = root.querySelectorAll(`[aria-label*="${month}"][aria-label*="${year}"]`);
     for (const candidate of candidates) {
       const label = candidate.getAttribute("aria-label") ?? "";
-      if (new RegExp(`\\b${day}(st|nd|rd|th)?\\b`).test(label)) {
+      const escapedDay = escapeRegex(safeDay);
+      if (new RegExp(`\\b${escapedDay}(st|nd|rd|th)?\\b`).test(label)) {
         return candidate;
       }
     }

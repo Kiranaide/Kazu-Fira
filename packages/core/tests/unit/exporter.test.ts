@@ -86,7 +86,9 @@ describe("playwright exporter", () => {
     };
 
     const output = exportToPlaywright(script, { includeAssertions: true });
-    expect(output).toContain("locator('[aria-label=\"Choose Wednesday, March 9th, 1966\"]').click()");
+    expect(output).toContain(
+      "locator('[aria-label=\"Choose Wednesday, March 9th, 1966\"]').click()",
+    );
     expect(output).toContain("toHaveValue('03/09/1966')");
   });
 });

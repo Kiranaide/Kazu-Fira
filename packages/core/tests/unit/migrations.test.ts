@@ -1,5 +1,6 @@
+import "../setup";
 import { describe, expect, it } from "vitest";
-import { validateScript } from "../../src/core/migrations";
+import { createEmptyScript, validateScript } from "../../src/core/migrations";
 
 describe("validateScript", () => {
   it("should accept valid v2 scripts", () => {
@@ -60,5 +61,19 @@ describe("validateScript", () => {
         commitReason: "tab",
       },
     });
+  });
+
+  it("creates empty script with optional name", () => {
+    const empty = createEmptyScript();
+    expect(empty.version).toBe(2);
+    expect(empty.steps).toEqual([]);
+    expect(empty.name).toBe("Untitled recording");
+
+    const named = createEmptyScript("Custom");
+    expect(named.name).toBe("Custom");
+  });
+
+  it("throws on null input (toRecord fallback)", () => {
+    expect(() => validateScript(null)).toThrow("Unsupported script");
   });
 });

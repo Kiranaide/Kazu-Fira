@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { Recorder } from "../../src/core/recorder";
 
 describe("recorder", () => {
-   it("captures input and checkbox changes", () => {
+  it("captures input and checkbox changes", () => {
     document.body.innerHTML = "";
 
     const form = document.createElement("form");
@@ -33,11 +33,12 @@ describe("recorder", () => {
     expect(actions[0]?.value).toBe("user@example.com");
     expect(actions[1]?.type).toBe("input");
     expect(actions[1]?.value).toBe("true");
-    expect(script.steps).toHaveLength(2);
-    expect(script.steps[0]?.type).toBe("input");
-    expect(script.steps[0]?.value).toBe("user@example.com");
-    expect(script.steps[1]?.type).toBe("input");
-    expect(script.steps[1]?.value).toBe("true");
+    const steps = script.steps ?? [];
+    expect(steps).toHaveLength(2);
+    expect(steps[0]?.type).toBe("input");
+    if (steps[0]?.type === "input") expect(steps[0].value).toBe("user@example.com");
+    expect(steps[1]?.type).toBe("input");
+    if (steps[1]?.type === "input") expect(steps[1].value).toBe("true");
   });
 
   it("captures password values and respects ignore selectors", () => {
@@ -73,15 +74,14 @@ describe("recorder", () => {
     expect(actions[0]?.value).toBe("local-only-secret");
   });
 
-   it("captures select and radio changes", () => {
+  it("captures select and radio changes", () => {
     document.body.innerHTML = "";
 
     const form = document.createElement("form");
 
     const select = document.createElement("select");
     select.name = "country";
-    select.innerHTML =
-      '<option value="id">ID</option><option value="us">US</option>';
+    select.innerHTML = '<option value="id">ID</option><option value="us">US</option>';
 
     const radioA = document.createElement("input");
     radioA.type = "radio";
@@ -113,11 +113,12 @@ describe("recorder", () => {
     expect(actions[0]?.value).toBe("us");
     expect(actions[1]?.type).toBe("input");
     expect(actions[1]?.value).toBe("true");
-    expect(script.steps).toHaveLength(2);
-    expect(script.steps[0]?.type).toBe("select");
-    expect(script.steps[0]?.value).toBe("us");
-    expect(script.steps[1]?.type).toBe("input");
-    expect(script.steps[1]?.value).toBe("true");
+    const steps = script.steps ?? [];
+    expect(steps).toHaveLength(2);
+    expect(steps[0]?.type).toBe("select");
+    if (steps[0]?.type === "select") expect(steps[0].value).toBe("us");
+    expect(steps[1]?.type).toBe("input");
+    if (steps[1]?.type === "input") expect(steps[1].value).toBe("true");
   });
 
   it("captures focus, blur, click, and submit in order", () => {
@@ -140,19 +141,12 @@ describe("recorder", () => {
     input.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
     input.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
     button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    form.dispatchEvent(
-      new Event("submit", { bubbles: true, cancelable: true }),
-    );
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
     const script = recorder.stop();
     const actions = script.actions ?? [];
 
-    expect(actions.map((action) => action.type)).toEqual([
-      "focus",
-      "blur",
-      "click",
-      "submit",
-    ]);
+    expect(actions.map((action) => action.type)).toEqual(["focus", "blur", "click", "submit"]);
     expect(actions.every((action) => action.delay === 0)).toBe(true);
   });
 
@@ -166,12 +160,8 @@ describe("recorder", () => {
     const recorder = new Recorder({ root: document.body });
     recorder.start();
 
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    );
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
-    );
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
 
     const script = recorder.stop();
     const actions = script.actions ?? [];
@@ -314,21 +304,13 @@ describe("recorder", () => {
 
     input.value = "testing_user";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
-    );
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     const script = recorder.stop();
 
-    expect(script.actions?.map((action) => action.type)).toEqual([
-      "input",
-      "keyboard",
-    ]);
+    expect(script.actions?.map((action) => action.type)).toEqual(["input", "keyboard"]);
     expect(script.actions?.[0]?.value).toBe("testing_user");
-    expect(script.steps?.map((step) => step.type)).toEqual([
-      "input",
-      "keyboard",
-    ]);
+    expect(script.steps?.map((step) => step.type)).toEqual(["input", "keyboard"]);
     if (script.steps?.[0]?.type === "input") {
       expect(script.steps[0].value).toBe("testing_user");
       expect(["tab", "change"]).toContain(script.steps[0].metadata?.commitReason);

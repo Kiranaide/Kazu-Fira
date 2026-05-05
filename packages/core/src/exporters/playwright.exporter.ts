@@ -1,4 +1,5 @@
 import type { FormScript, FormScriptStep, SelectorStrategy } from "../core/schema";
+import { cssEscape } from "../utils/dom";
 
 export interface ExportOptions {
   framework: "playwright" | "puppeteer";
@@ -20,11 +21,11 @@ const DEFAULT_OPTIONS: ExportOptions = {
 };
 
 function selectorToString(selector: SelectorStrategy): string {
-  if (selector.kind === "id") return `#${CSS.escape(selector.value)}`;
-  if (selector.kind === "name") return `[name="${CSS.escape(selector.value)}"]`;
+  if (selector.kind === "id") return `#${cssEscape(selector.value)}`;
+  if (selector.kind === "name") return `[name="${cssEscape(selector.value)}"]`;
   if (selector.kind === "data")
-    return `[data-${CSS.escape(selector.attr)}="${CSS.escape(selector.value)}"]`;
-  if (selector.kind === "aria") return `[aria-label="${CSS.escape(selector.value)}"]`;
+    return `[data-${cssEscape(selector.attr)}="${cssEscape(selector.value)}"]`;
+  if (selector.kind === "aria") return `[aria-label="${cssEscape(selector.value)}"]`;
   return selector.value;
 }
 
@@ -48,7 +49,9 @@ function generateStepCode(step: FormScriptStep, indent: number, options: ExportO
             `${pad}await page.locator('[aria-label="${escapeForCode(step.metadata.optionLabel)}"]').click();`,
           );
           if (options.includeAssertions) {
-            lines.push(`${pad}await expect(${targetExpr}).toHaveValue('${escapeForCode(step.value)}');`);
+            lines.push(
+              `${pad}await expect(${targetExpr}).toHaveValue('${escapeForCode(step.value)}');`,
+            );
           }
           break;
         }
@@ -142,7 +145,14 @@ function generateStepCode(step: FormScriptStep, indent: number, options: ExportO
 }
 
 function escapeForCode(str: string): string {
-  return str.replace(/'/g, "\\'").replace(/"/g, '\\"');
+  return str
+    .replace(/\\/g, "\\\\")
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/`/g, "\\`")
+    .replace(/\$/g, "\\$")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r");
 }
 
 export function exportToPlaywright(
@@ -208,10 +218,10 @@ export function exportToPlaywright(
 
 function toTargetExpression(selector: SelectorStrategy): string {
   if (selector.kind === "id") {
-    return `page.locator('#${CSS.escape(selector.value)}')`;
+    return `page.locator('#${cssEscape(selector.value)}')`;
   }
   if (selector.kind === "name") {
-    return `page.locator('[name="${CSS.escape(selector.value)}"]')`;
+    return `page.locator('[name="${cssEscape(selector.value)}"]')`;
   }
   if (selector.kind === "aria") {
     return `page.getByLabel('${escapeForCode(selector.value)}')`;
@@ -223,7 +233,7 @@ function toTargetExpression(selector: SelectorStrategy): string {
     if (selector.attr === "data-testid") {
       return `page.getByTestId('${escapeForCode(selector.value)}')`;
     }
-    return `page.locator('[${selector.attr}="${CSS.escape(selector.value)}"]')`;
+    return `page.locator('[${selector.attr}="${cssEscape(selector.value)}"]')`;
   }
   return `page.locator('${escapeForCode(selector.value)}')`;
 }

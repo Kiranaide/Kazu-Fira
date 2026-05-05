@@ -27,7 +27,8 @@ export async function attachToolboxWs(server: http.Server, workspace: string): P
           const dir = path.join(workspace, ".toolbox", "recordings");
           await fs.mkdir(dir, { recursive: true });
           const payload = msg.payload as { name: string; data: unknown };
-          const filePath = path.join(dir, `${payload.name}.json`);
+          const safeName = payload.name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+          const filePath = path.join(dir, `${safeName}.json`);
           await fs.writeFile(filePath, JSON.stringify(payload.data, null, 2), "utf8");
           broadcast({ type: "recording:saved", payload: { filePath }, ts: Date.now() });
         }

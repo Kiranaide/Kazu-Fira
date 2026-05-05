@@ -1,6 +1,9 @@
+import { cssEscape } from "../utils/dom";
 import { sleep } from "../utils/timing";
+import { AssertionError, buildAssertionErrorMessage, executeAssertion } from "./assertion-engine";
+import { selectDatePickerDay, setDatePickerInputValue, toDisplayDate } from "./datepicker-replay";
+import { focusElement, isElementVisible, waitForElement } from "./replayer-utils";
 import type {
-  AssertionProperty,
   AssertStep,
   FormScript,
   FormScriptStep,
@@ -11,6 +14,7 @@ import type {
 import { normalizeScriptInput as normalizeReplayScriptInput } from "./script-normalizer";
 import { resolveByFormSelectorStrategy, selectorStrategyToQuery } from "./selector";
 import type { ReplayOptions } from "./types";
+import { setInputValue } from "./typing-simulator";
 
 export type ReplayerState = "idle" | "playing" | "paused" | "stopped" | "done";
 type ReplayerEventName = "step" | "pause" | "resume" | "done" | "breakpoint";
@@ -22,12 +26,7 @@ type ReplayerEventPayload =
   | { name: "breakpoint"; index: number; step: FormScriptStep };
 type ReplayerListener = (payload: ReplayerEventPayload) => void;
 
-export class AssertionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AssertionError";
-  }
-}
+export { AssertionError, createAssertStep } from "./assertion-engine";
 
 export class Replayer {
   private options: ReplayOptions;
@@ -223,64 +222,7 @@ export class Replayer {
   }
 
   private async executeAssertion(step: AssertStep): Promise<boolean> {
-    if (!step.selector) return true;
-
-    const el = await this.resolveElementWithRetry(step.selector);
-    if (!el) return false;
-
-    const htmlEl = el as HTMLElement;
-
-    switch (step.assertion) {
-      case "visible":
-        return htmlEl.offsetParent !== null;
-      case "hidden":
-        return htmlEl.offsetParent === null;
-      case "enabled":
-        return !htmlEl.hasAttribute("disabled");
-      case "disabled":
-        return htmlEl.hasAttribute("disabled");
-      case "checked":
-        return el instanceof HTMLInputElement && el.checked;
-      case "unchecked":
-        return el instanceof HTMLInputElement && !el.checked;
-      case "text": {
-        const actual = el.textContent?.trim() ?? "";
-        if (step.operator === "contains") {
-          return actual.includes((step.expected as string) ?? "");
-        }
-        if (step.operator === "matches") {
-          return new RegExp((step.expected as string) ?? "").test(actual);
-        }
-        return actual === step.expected;
-      }
-      case "value": {
-        const actual = (el as HTMLInputElement | HTMLSelectElement).value ?? "";
-        if (step.operator === "contains") {
-          return actual.includes((step.expected as string) ?? "");
-        }
-        return actual === step.expected;
-      }
-      case "count": {
-        const count = (step.expected as number) ?? 0;
-        if (step.operator === "gt") return this.countElements(step.selector) > count;
-        if (step.operator === "gte") return this.countElements(step.selector) >= count;
-        if (step.operator === "lt") return this.countElements(step.selector) < count;
-        if (step.operator === "lte") return this.countElements(step.selector) <= count;
-        return this.countElements(step.selector) === count;
-      }
-      case "contains": {
-        const text = el.textContent?.trim() ?? "";
-        return text.includes((step.expected as string) ?? "");
-      }
-      default:
-        return true;
-    }
-  }
-
-  private countElements(selector?: SelectorStrategy): number {
-    if (!selector) return 1;
-    const query = selectorStrategyToQuery(selector);
-    return document.querySelectorAll(query).length;
+    return executeAssertion(step, (s) => this.resolveElementWithRetry(s));
   }
 
   async pause(): Promise<void> {
@@ -395,36 +337,6 @@ export class Replayer {
   }
 }
 
-export function createAssertStep(
-  selector: SelectorStrategy,
-  property: AssertionProperty,
-  expected?: string | boolean,
-): AssertStep {
-  const assertion =
-    property === "checked"
-      ? expected
-        ? "checked"
-        : "unchecked"
-      : property === "text"
-        ? "text"
-        : property === "value"
-          ? "value"
-          : expected
-            ? "visible"
-            : "hidden";
-  const step: AssertStep = {
-    type: "assert",
-    selector,
-    property,
-    assertion,
-    timestamp: Date.now(),
-  };
-  if (expected !== undefined) {
-    step.expected = typeof expected === "boolean" ? String(expected) : expected;
-  }
-  return step;
-}
-
 async function executeStep(step: FormScriptStep, el: Element): Promise<void> {
   const maybeScrollable = el as HTMLElement & {
     scrollIntoView?: (options?: ScrollIntoViewOptions) => void;
@@ -483,234 +395,6 @@ async function executeStep(step: FormScriptStep, el: Element): Promise<void> {
   }
 }
 
-async function selectDatePickerDay(
-  el: Element,
-  dayAriaLabel: string,
-  normalizedValue?: string,
-): Promise<void> {
-  const trigger = el as HTMLElement;
-  trigger.click();
-  const ariaLookupTimeoutMs = normalizedValue ? 260 : 1400;
-  const dayByAria = await waitForElement(
-    () => findVisibleElementByAriaLabel(dayAriaLabel),
-    ariaLookupTimeoutMs,
-    50,
-  );
-  if (dayByAria) {
-    dayByAria.click();
-    blurElementIfPossible(trigger);
-    await sleep(35);
-    return;
-  }
-
-  const dayByNormalized = normalizedValue
-    ? await findDatePickerDayByNormalizedValue(normalizedValue)
-    : null;
-  if (dayByNormalized) {
-    dayByNormalized.click();
-    blurElementIfPossible(trigger);
-    await sleep(35);
-    return;
-  }
-
-  throw new Error(`Datepicker day not found (${dayAriaLabel})`);
-}
-
-function blurElementIfPossible(el: HTMLElement): void {
-  const maybeInput = el as HTMLInputElement | HTMLTextAreaElement;
-  if (typeof maybeInput.blur === "function") {
-    maybeInput.blur();
-    return;
-  }
-  el.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-}
-
-async function setDatePickerInputValue(el: Element, value: string): Promise<void> {
-  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
-    return;
-  }
-
-  const prototype =
-    el instanceof HTMLTextAreaElement
-      ? window.HTMLTextAreaElement.prototype
-      : window.HTMLInputElement.prototype;
-  const nativeValueSetter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
-  nativeValueSetter?.call(el, value);
-  if (el.value !== value) {
-    el.value = value;
-  }
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  (el as HTMLElement).dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-  await sleep(10);
-}
-
-function toDisplayDate(isoDate: string | undefined): string | null {
-  if (!isoDate) {
-    return null;
-  }
-  const parsed = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!parsed) {
-    return null;
-  }
-  const [, yyyy, mm, dd] = parsed;
-  if (!yyyy || !mm || !dd) {
-    return null;
-  }
-  return `${mm}/${dd}/${yyyy}`;
-}
-
-async function findDatePickerDayByNormalizedValue(isoDate: string): Promise<HTMLElement | null> {
-  const parsed = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!parsed) {
-    return null;
-  }
-  const [, yyyy, mm, dd] = parsed;
-  if (!yyyy || !mm || !dd) {
-    return null;
-  }
-
-  // Support alternative datepicker implementations that render a custom calendar
-  // (e.g. rdp-root with MUI Select month/year).
-  const rdpRoot = getVisibleRdpRoot();
-  if (rdpRoot) {
-    const paper = rdpRoot.closest(".MuiPaper-root") ?? rdpRoot.closest('[role="presentation"]') ?? rdpRoot;
-    if (paper instanceof HTMLElement) {
-      const monthNumber = Number(mm);
-      if (Number.isFinite(monthNumber)) {
-        await setRdpMonthYearFromIsoDate(paper, Number(monthNumber), yyyy);
-      }
-    }
-
-    const cell = rdpRoot.querySelector(`[data-day="${isoDate}"]`) as HTMLElement | null;
-    if (cell) {
-      const button = (cell.querySelector("button[aria-label]") ?? cell.querySelector("button")) as
-        | HTMLButtonElement
-        | null;
-      if (button instanceof HTMLElement && isElementVisible(button)) {
-        return button;
-      }
-    }
-  }
-
-  const popper = getVisibleDatePickerPopper();
-  if (!popper) {
-    return null;
-  }
-
-  const monthSelect = popper.querySelector(".react-datepicker__month-select");
-  const yearSelect = popper.querySelector(".react-datepicker__year-select");
-  if (monthSelect instanceof HTMLSelectElement) {
-    const targetMonth = String(Number(mm) - 1);
-    if (monthSelect.value !== targetMonth) {
-      monthSelect.value = targetMonth;
-      monthSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      await sleep(35);
-    }
-  }
-  if (yearSelect instanceof HTMLSelectElement) {
-    if (yearSelect.value !== yyyy) {
-      yearSelect.value = yyyy;
-      yearSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      await sleep(35);
-    }
-  }
-
-  const dayClassThreeDigits = `.react-datepicker__day--${String(Number(dd)).padStart(3, "0")}`;
-  const dayClassTwoDigits = `.react-datepicker__day--${dd}`;
-  const allMatches = Array.from(
-    popper.querySelectorAll(`${dayClassThreeDigits}, ${dayClassTwoDigits}`),
-  );
-  const inMonth = allMatches.find(
-    (candidate) =>
-      candidate instanceof HTMLElement &&
-      !candidate.classList.contains("react-datepicker__day--outside-month"),
-  );
-  if (inMonth instanceof HTMLElement) {
-    return inMonth;
-  }
-  const anyVisible = allMatches.find((candidate) => candidate instanceof HTMLElement);
-  return anyVisible instanceof HTMLElement ? anyVisible : null;
-}
-
-function getVisibleDatePickerPopper(): HTMLElement | null {
-  const poppers = Array.from(document.querySelectorAll(".react-datepicker-popper"));
-  const visible = poppers.find(
-    (candidate) => candidate instanceof HTMLElement && isElementVisible(candidate),
-  );
-  return visible instanceof HTMLElement ? visible : null;
-}
-
-function getVisibleRdpRoot(): HTMLElement | null {
-  const roots = Array.from(document.querySelectorAll(".rdp-root"));
-  return (
-    roots.find(
-      (candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isElementVisible(candidate),
-    ) ?? null
-  );
-}
-
-async function setRdpMonthYearFromIsoDate(paper: HTMLElement, monthNumber: number, year: string): Promise<void> {
-  const MONTH_NAMES = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-  ];
-
-  const monthName = MONTH_NAMES[monthNumber - 1];
-  if (!monthName) return;
-
-  const comboSelects = Array.from(
-    paper.querySelectorAll("div[role='combobox'][aria-haspopup='listbox']"),
-  ).filter((el): el is HTMLElement => el instanceof HTMLElement);
-
-  const monthCombo = comboSelects.find((el) => normalizeMuiSelectText(el.textContent) === monthName.toLowerCase());
-  const yearCombo = comboSelects.find((el) => /^\d{4}$/.test(normalizeMuiSelectText(el.textContent)));
-
-  if (monthCombo instanceof HTMLElement) {
-    await setMuiSelectOptionByDataValue(monthCombo, monthName);
-  }
-  if (yearCombo instanceof HTMLElement) {
-    await setMuiSelectOptionByDataValue(yearCombo, year);
-  }
-}
-
-function normalizeMuiSelectText(text: string | null): string {
-  return (text ?? "").replace(/\s+/g, " ").trim().toLowerCase();
-}
-
-async function setMuiSelectOptionByDataValue(combobox: HTMLElement, target: string): Promise<void> {
-  // Open the select.
-  combobox.click();
-  const targetEscaped = target;
-  const option = await waitForElement(
-    () =>
-      Array.from(document.querySelectorAll("[role='option'][data-value]")).find((candidate) => {
-        if (!(candidate instanceof HTMLElement)) return false;
-        if (!isElementVisible(candidate)) return false;
-        return candidate.getAttribute("data-value") === targetEscaped;
-      }) as HTMLElement | null,
-    1400,
-    50,
-  );
-
-  if (!option) return;
-
-  option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-  option.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
-  option.click();
-  await sleep(35);
-}
-
 async function selectReactSelectOption(
   el: Element,
   step: Extract<FormScriptStep, { type: "select" }>,
@@ -732,7 +416,10 @@ async function selectReactSelectOption(
     1400,
     50,
   );
-  if (!option) return;
+  if (!option) {
+    const label = step.metadata?.optionLabel ?? step.value;
+    throw new Error(`React-select option not found: ${label}`);
+  }
 
   // MUI/React select often wires selection to pointer/mousedown, not only click.
   option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
@@ -788,7 +475,9 @@ function findReactSelectOptionByLabel(
     return null;
   }
   const options = Array.from(root.querySelectorAll("[role='option']"));
-  const exactMatch = options.find((option) => normalizeOptionLabel(option.textContent) === normalized);
+  const exactMatch = options.find(
+    (option) => normalizeOptionLabel(option.textContent) === normalized,
+  );
   if (exactMatch instanceof HTMLElement && isElementVisible(exactMatch)) {
     return exactMatch;
   }
@@ -813,26 +502,11 @@ function findReactSelectOptionById(
   if (!optionId) {
     return null;
   }
-  const escaped = CSS.escape(optionId);
+  const escaped = cssEscape(optionId);
   const option = root.querySelector(
     `[role='option'][data-value="${escaped}"], [role='option'][data-id="${escaped}"], [data-value="${escaped}"], [data-id="${escaped}"]`,
   );
   return option instanceof HTMLElement && isElementVisible(option) ? option : null;
-}
-
-function findVisibleElementByAriaLabel(label: string): HTMLElement | null {
-  const allWithAriaLabel = Array.from(document.querySelectorAll("[aria-label]"));
-  const expected = normalizeAriaLabel(label);
-  const match = allWithAriaLabel.find((candidate) => normalizeAriaLabel(candidate.getAttribute("aria-label")) === expected);
-  return match instanceof HTMLElement && isElementVisible(match) ? match : null;
-}
-
-function normalizeAriaLabel(value: string | null): string {
-  return (value ?? "")
-    .replace(/\s+/g, " ")
-    .replace(/,\s*selected$/i, "")
-    .replace(/^Today,\s*/i, "Today, ")
-    .trim();
 }
 
 async function ensureReactSelectMenuOpen(
@@ -895,160 +569,6 @@ function findReactSelectListbox(input: HTMLInputElement | null): HTMLElement | n
   return visibleListbox instanceof HTMLElement ? visibleListbox : null;
 }
 
-async function waitForElement<T>(
-  factory: () => T | null,
-  timeoutMs: number,
-  intervalMs: number,
-): Promise<T | null> {
-  const start = Date.now();
-  while (Date.now() - start <= timeoutMs) {
-    const value = factory();
-    if (value) {
-      return value;
-    }
-    await sleep(intervalMs);
-  }
-  return factory();
-}
-
-function isElementVisible(el: HTMLElement): boolean {
-  if (!el.isConnected) {
-    return false;
-  }
-  if (el.getAttribute("aria-hidden") === "true") {
-    return false;
-  }
-  const style = window.getComputedStyle(el);
-  if (style.display === "none" || style.visibility === "hidden") {
-    return false;
-  }
-  return true;
-}
-
-async function setInputValue(
-  el: HTMLInputElement | HTMLTextAreaElement,
-  value: string,
-  metadata?: Extract<FormScriptStep, { type: "input" }>["metadata"],
-): Promise<void> {
-  if (el.disabled) return;
-  if (el.readOnly) return;
-
-  focusElement(el);
-
-  const prototype =
-    el instanceof HTMLTextAreaElement
-      ? window.HTMLTextAreaElement.prototype
-      : window.HTMLInputElement.prototype;
-
-  const nativeValueSetter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
-  if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
-    const boolVal = value === "true";
-    el.checked = boolVal;
-    if (el.type === "radio" && boolVal) {
-      el.click();
-    }
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    return;
-  }
-
-  if (shouldTypeLikeHuman(el)) {
-    await typeLikeHuman(el, value, nativeValueSetter);
-  } else {
-    nativeValueSetter?.call(el, value);
-    if (el.value !== value) {
-      el.value = value;
-    }
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  if (shouldCommitInputOnBlur(metadata)) {
-    blurElement(el);
-    const valueAtCommit = el.value;
-    // Many apps (MUI/number formatters) commit formatting in a debounced/useEffect
-    // tick after blur. Wait until the value stabilizes so the UI has time.
-    await waitForStableInputValue(el, valueAtCommit, 300, 60);
-  }
-}
-
-function shouldTypeLikeHuman(el: HTMLInputElement | HTMLTextAreaElement): boolean {
-  if (el instanceof HTMLTextAreaElement) {
-    return true;
-  }
-  const textLikeTypes = new Set(["", "text", "search", "email", "tel", "url", "password"]);
-  return textLikeTypes.has(el.type);
-}
-
-async function typeLikeHuman(
-  el: HTMLInputElement | HTMLTextAreaElement,
-  value: string,
-  nativeValueSetter:
-    | ((this: HTMLInputElement | HTMLTextAreaElement, v: string) => void)
-    | undefined,
-): Promise<void> {
-  nativeValueSetter?.call(el, "");
-  if (el.value !== "") {
-    el.value = "";
-  }
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-
-  let current = "";
-  for (const ch of value) {
-    current += ch;
-    (el as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: ch, bubbles: true }));
-    nativeValueSetter?.call(el, current);
-    if (el.value !== current) {
-      el.value = current;
-    }
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    (el as HTMLElement).dispatchEvent(new KeyboardEvent("keyup", { key: ch, bubbles: true }));
-    await sleep(12);
-  }
-}
-
-function shouldCommitInputOnBlur(
-  metadata: Extract<FormScriptStep, { type: "input" }>["metadata"],
-): boolean {
-  return metadata?.commitReason === "change" || metadata?.commitReason === "tab";
-}
-
-function focusElement(el: HTMLInputElement | HTMLTextAreaElement): void {
-  if (document.activeElement !== el) {
-    el.focus();
-  }
-}
-
-function blurElement(el: HTMLInputElement | HTMLTextAreaElement): void {
-  if (typeof el.blur === "function") {
-    el.blur();
-    return;
-  }
-  (el as HTMLElement).dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-  (el as HTMLElement).dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-}
-
-async function waitForStableInputValue(
-  el: HTMLInputElement | HTMLTextAreaElement,
-  initialValue: string,
-  timeoutMs: number,
-  stableMs: number,
-): Promise<void> {
-  let lastValue = el.value ?? initialValue;
-  let lastChangeAt = Date.now();
-
-  const start = Date.now();
-  while (Date.now() - start <= timeoutMs) {
-    await sleep(20);
-    const current = el.value ?? "";
-    if (current !== lastValue) {
-      lastValue = current;
-      lastChangeAt = Date.now();
-    }
-    if (Date.now() - lastChangeAt >= stableMs) {
-      return;
-    }
-  }
-}
-
 export function normalizeScriptInput(raw: ReplayOptions["script"]): FormScript {
   return normalizeReplayScriptInput(raw);
 }
@@ -1085,12 +605,6 @@ function describeReactSelectLookup(selector: SelectorStrategy): string {
   }
   const fallbackMatches = document.querySelectorAll(`[id$="${suffix}"]`).length;
   return `fallback="[id$='${suffix}']" matches=${fallbackMatches}`;
-}
-
-function buildAssertionErrorMessage(step: AssertStep, index: number): string {
-  const target = step.selector ? selectorStrategyToQuery(step.selector) : "<unknown-selector>";
-  const expectedText = step.expected !== undefined ? ` expected=${String(step.expected)}` : "";
-  return `Assert failed: ${target} ${step.assertion}${expectedText} at step ${index}`;
 }
 
 function getReactSelectStableSuffix(id: string): string | null {

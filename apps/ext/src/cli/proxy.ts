@@ -180,8 +180,16 @@ async function proxyHttpRequest(
     const payload = Buffer.from(injected, "utf8");
     delete responseHeaders["content-encoding"];
     delete responseHeaders["content-length"];
-    delete responseHeaders["x-frame-options"];
-    delete responseHeaders["content-security-policy"];
+    responseHeaders["x-frame-options"] = "SAMEORIGIN";
+    const csp = responseHeaders["content-security-policy"];
+    if (csp) {
+      const safeCsp = csp
+        .replace(/script-src\s+[^;]+/i, "script-src 'self' 'unsafe-inline' 'unsafe-eval'")
+        .replace(/default-src\s+[^;]+/i, (m) => `${m} 'unsafe-inline' 'unsafe-eval'`);
+      responseHeaders["content-security-policy"] = safeCsp.includes("script-src")
+        ? `${safeCsp}; script-src 'self' 'unsafe-inline' 'unsafe-eval'`
+        : safeCsp;
+    }
     responseHeaders["content-length"] = String(payload.byteLength);
     writeHead(res, proxyRes.statusCode ?? 200, responseHeaders);
     res.end(payload);

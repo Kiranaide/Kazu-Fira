@@ -1,5 +1,5 @@
 import { mountToolbox, unmountToolbox } from "../toolbox/mount-toolbox.js";
-import { PORT_CONNECTION_NAME, PORT_MESSAGES, type PortMessage } from "./messages.js";
+import type { PortMessage } from "./messages.js";
 import {
   flushExtensionStorage,
   getExtensionStorage,
@@ -7,6 +7,16 @@ import {
   startStorageSync,
   stopStorageSync,
 } from "./storage-adapter.js";
+
+const PORT_CONNECTION_NAME = "kazu-fira";
+
+const PORT_MESSAGES = {
+  connected: "kazu-fira.connected",
+  injected: "kazu-fira.injected",
+  mountError: "kazu-fira.mount-error",
+  toggleOff: "kazu-fira.toggle-off",
+  unmounted: "kazu-fira.unmounted",
+} as const;
 
 declare global {
   interface Window {
@@ -33,9 +43,8 @@ function setupPort(): chrome.runtime.Port | null {
   });
 
   port.onDisconnect.addListener(() => {
-    if (window.__kazuFiraToolboxMounted) {
-      unmountToolbox();
-    }
+    // Don't unmount on disconnect — SW termination is normal in MV3.
+    // Only unmount via explicit toggleOff message.
     stopStorageSync();
   });
 
@@ -52,7 +61,12 @@ function notifyMountResult(port: chrome.runtime.Port | null, type: string, messa
 
 export async function bootstrapContentScript(): Promise<void> {
   await preloadExtensionStorage();
-  if (window.__kazuFiraToolboxMounted === true) return;
+  if (window.__kazuFiraToolboxMounted === true) {
+    // Already mounted — just reconnect port (SW restarted, old port dead)
+    setupPort();
+    startStorageSync();
+    return;
+  }
 
   const port = setupPort();
 
@@ -61,13 +75,6 @@ export async function bootstrapContentScript(): Promise<void> {
     window.__kazuFiraToolboxMounted = true;
     notifyMountResult(port, PORT_MESSAGES.injected);
     startStorageSync();
-
-    port?.onDisconnect.addListener(() => {
-      if (window.__kazuFiraToolboxMounted) {
-        unmountToolbox();
-      }
-    });
-
     await flushExtensionStorage(getExtensionStorage());
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

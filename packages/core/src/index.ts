@@ -1,9 +1,10 @@
 import type { KazuFiraHooks, KazuFiraPlugin } from "./core/types";
 
+export { AssertionError, createAssertStep } from "./core/assertion-engine";
 export { createEmptyScript, validateScript } from "./core/migrations";
 export { Recorder, type RecorderState } from "./core/recorder";
 export type { ReplayerState } from "./core/replayer";
-export { AssertionError, createAssertStep, normalizeScriptInput, Replayer } from "./core/replayer";
+export { normalizeScriptInput, Replayer } from "./core/replayer";
 export type {
   AssertionProperty,
   FormScript,

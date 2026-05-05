@@ -1,3 +1,7 @@
+export function cssEscape(value: string): string {
+  return value.replace(/[!"#$%&'()*+,./:;<=>?@[\]^`{|}~]/g, "\\$&").replace(/^(\d)/, "\\3$1 ");
+}
+
 export function getEventTargetElement(event: Event): Element | null {
   const target = event.target;
   return target instanceof Element ? target : null;

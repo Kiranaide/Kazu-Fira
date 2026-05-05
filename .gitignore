@@ -45,3 +45,4 @@ apps/ext/.vite
 
 # local agent/indexing metadata
 .serena
+AGENTS.md

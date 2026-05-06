@@ -1,6 +1,6 @@
 {
   "name": "kazu-fira",
-  "version": "4.0.0",
+  "version": "0.0.1",
   "description": "Framework-agnostic form recorder and replayer.",
   "author": "ItsKazu",
   "license": "MIT",
